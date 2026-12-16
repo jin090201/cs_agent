@@ -3,15 +3,16 @@
 AI 고객 상담 Agent의 핵심 기능 세 가지를 5분 안에 보여 주는 순서입니다.
 - 조건 분기: 문의 유형에 따라 다른 경로로 처리
 - Tool 호출: 주문 조회와 환불 판정
-- Human-in-the-Loop: 담당자 승인/반려 후 이어서 실행
+- 사람 개입(Human-in-the-Loop): 담당자 승인·반려 후 이어서 실행
 
 ## 준비
+
 ```
-cd C:\jin\cs_agent
+cd cs_agent
 venv\Scripts\activate
 python -m streamlit run app.py
 ```
-- 브라우저에서 `http://localhost:8501`이 열립니다. 별도 DB 서버는 필요 없습니다(SQLite 자동 생성).
+- 브라우저에서 보통 `http://localhost:8501`이 열립니다(8501을 이미 쓰고 있으면 터미널의 `Local URL` 주소를 확인). 별도 DB 서버는 필요 없습니다(SQLite 자동 생성).
 - `.env`에 `OPENAI_API_KEY`가 있어야 합니다.
 - 화면 구성: 왼쪽은 문의 입력·승인 버튼·답변, 오른쪽은 **실행 로그**(그래프가 지나간 노드와 Tool 호출 기록)입니다.
 - 장면이 바뀔 때마다 **대화 초기화** 버튼을 누른 뒤 새 문의를 입력합니다.
@@ -19,6 +20,7 @@ python -m streamlit run app.py
 ## 시연 순서
 
 ### 1. 승인 없이 끝나는 환불 문의 (정상 답변)
+
 - 입력: `ORD-1002 환불하고 싶어요.`
 - 확인 포인트
   - 오른쪽 로그: `[tool] get_order(order_id=ORD-1002) -> found=True` → `[tool] check_refund_policy(order_id=ORD-1002) -> ELIGIBLE`
@@ -29,6 +31,7 @@ python -m streamlit run app.py
 ![환불 가능 답변](images/01_eligible.png)
 
 ### 2. 승인이 필요한 환불 문의 → 승인 (Human-in-the-Loop)
+
 - 입력: `ORD-1003 환불 가능할까요?` (수령 후 10일 경과)
 - 확인 포인트 (승인 대기)
   - 로그: `check_refund_policy ... -> NEED_APPROVAL` → `[human_approval] 승인 대기 중 (interrupt)`
@@ -44,6 +47,7 @@ python -m streamlit run app.py
 ![승인 후 답변](images/03_approved.png)
 
 ### 3. 같은 문의 → 반려
+
 - **대화 초기화** 후 `ORD-1003 환불 가능할까요?`를 다시 입력하고 **반려 (REJECTED)**를 누릅니다.
 - 확인 포인트
   - 로그: `[human_approval] decision=REJECTED`
@@ -52,12 +56,14 @@ python -m streamlit run app.py
 ![반려 후 답변](images/04_rejected.png)
 
 ### 4. 상담원 연결 (항상 승인 필요)
+
 - 입력: `상담원 연결해 주세요.` → **승인 (APPROVED)**
 - 확인 포인트
   - 로그: `intent=human_escalation` → 주문 조회 없이 곧바로 `[human_approval] 승인 대기 중 (interrupt)`
   - 승인 후 답변: "상담원 연결 요청이 승인되어 접수되었습니다." + 운영시간(평일 09:00~18:00, FAQ-20)
 
 ### 5. FAQ로 답하는 일반 문의 (승인 없음)
+
 - 입력 ①: `배송은 보통 며칠 걸리나요?`
   - 로그: `[retrieve_faq] 3건 검색 (backend=memory, cat=delivery_inquiry): FAQ-01, …`
   - 답변: 결제 후 영업일 기준 1~3일 이내 출고 (FAQ-01에 있는 숫자만 사용)
@@ -66,6 +72,7 @@ python -m streamlit run app.py
 - 설명할 말: 문의 유형과 같은 분류의 FAQ 안에서만 검색해 엉뚱한 FAQ가 섞이지 않게 했습니다.
 
 ## 테스트 실행 결과
+
 ```
 python -m pytest -v
 ```
@@ -110,6 +117,7 @@ tests/test_cs_agent.py::test_hitl_refund_exception_rejected PASSED       [100%]
 ```
 
 ## 시연 시 주의
+
 - 판정 코드, 승인 여부, 확정 안내 문장은 항상 같습니다. 그 뒤의 보충 설명은 LLM 답변이라 실행할 때마다 표현이 조금씩 다를 수 있습니다.
 - 승인 대기 상태는 메모리에만 저장됩니다. 대기 중에 브라우저를 새로고침하거나 서버를 다시 켜면 그 건은 이어서 처리할 수 없습니다. 이때는 문의를 새로 입력하면 됩니다.
 - 실행 화면의 고객명과 주문 정보는 모두 가상 데이터입니다. 캡처할 때 브라우저 주소창, 탭, 바탕화면에 다른 개인 정보가 찍히지 않았는지 확인합니다.
