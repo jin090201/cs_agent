@@ -546,7 +546,7 @@ def build_cs_graph():
 
 
 # ── (추가) 입력 검사와 오류 안내 (LLM 없이 동작하는 순수 함수) ──────
-MAX_MESSAGE_LENGTH = 200  # 문의 최대 글자 수 (과제 필수 범위 밖 추가 기능: 챗봇처럼 한 번에 한 문의만 짧게 받기 위함. 예시 문의는 20~30자)
+MAX_MESSAGE_LENGTH = 200  # 문의 최대 글자 수 (필수 요구 사항 외 추가 기능: 챗봇처럼 한 번에 한 문의만 짧게 받기 위함. 예시 문의는 20~30자)
 
 
 def validate_message(message: str | None) -> str | None:

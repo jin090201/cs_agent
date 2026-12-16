@@ -173,7 +173,7 @@ def test_already_canceled_no_interrupt(graph):
 
 
 def test_refund_without_order_id(graph):
-    # (추가) 과제 예시 문의: 주문번호가 없으면 승인 대기 없이 주문번호를 요청
+    # (추가) 요구 사항의 예시 문의: 주문번호가 없으면 승인 대기 없이 주문번호를 요청
     _, out = start_cs_graph(graph, "구매한 상품을 환불하고 싶습니다.")
     assert out["intent"] == "refund_request"
     assert out["refund_decision"] == "NEED_ORDER_ID"
