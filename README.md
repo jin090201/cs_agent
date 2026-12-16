@@ -270,6 +270,10 @@ python -m streamlit run app.py
 
 ![승인 후 답변](docs/images/03_approved.png)
 
+**반려 후 답변**: 같은 문의를 반려한 결과, 반려 확정 안내와 `[human_approval] decision=REJECTED` 로그
+
+![반려 후 답변](docs/images/04_rejected.png)
+
 ## 입력 검사와 오류 안내
 
 - **입력 검사** (`validate_message`): 빈 입력·공백만 있는 입력은 막고, 문의는 **200자 이내**로 제한합니다(`MAX_MESSAGE_LENGTH`). 화면 입력창도 200자까지만 입력됩니다. `start_cs_graph`를 직접 호출해도 그래프 실행 전에 같은 검사를 합니다.
