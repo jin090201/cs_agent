@@ -3,6 +3,25 @@
 LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `interrupt()` Human-in-the-Loop를 결합한 고객 상담 Agent입니다.
 실제 결제·환불은 실행하지 않고, 안내와 판정, 승인 흐름까지만 구현했습니다.
 
+## 기술 스택
+프로젝트 09(AI 고객 상담 및 민원 처리 시스템)의 추천 기술 조합인 **LangGraph + RAG + ChromaDB**를 모두 사용했습니다.
+
+| 구분 | 사용 기술 | 역할 |
+|---|---|---|
+| AI Agent 프레임워크 | LangGraph 1.3.1 (`StateGraph`, `interrupt()`, `InMemorySaver`) | 조건 분기 흐름, 담당자 승인 대기·재개 |
+| RAG | LangChain + OpenAI `text-embedding-3-small` | FAQ 20개 임베딩, 문의 유형별 상위 3건 검색 |
+| 벡터 DB | ChromaDB (불러올 수 없으면 `InMemoryVectorStore`로 자동 전환) | FAQ 임베딩 저장·검색 |
+| LLM | OpenAI `gpt-4o-mini` | 의도 분류(구조화 출력), 보충 설명 작성 |
+| 관계형 DB | SQLite (`cs_orders.db`) | 가상 주문 10건 조회 |
+| UI | Streamlit 1.68.0 | 문의 입력, 실행 로그, 승인·반려 버튼 |
+| 테스트 | pytest 9.2.0 | 단위 22건 + 통합 7건 |
+| 언어 | Python 3.12.10 (3.10 이상) | |
+
+| 핵심 학습 요소 | 구현 |
+|---|---|
+| 의도 분류 | `classify_intent`: LLM 구조화 출력으로 배송·환불·계정·상담원 연결 4가지 분류, 결과에 따라 다음 노드로 분기 |
+| 사람 개입 | `human_approval`: `interrupt()`로 그래프를 멈추고, 담당자가 화면에서 승인·반려하면 `Command(resume)`로 재개 |
+
 ## 프로젝트 요구 사항 대응
 | 구분 | 요구 사항 | 구현 |
 |---|---|---|
@@ -162,7 +181,7 @@ python -m streamlit run app.py
 - 메모리 저장소는 디스크에 저장하지 않으므로 실행할 때마다 FAQ 20개를 다시 임베딩합니다(소액 비용).
 
 ### LangGraph 버전 고정 이유
-`langgraph-sdk` 0.4.16부터 새로 쓰는 `meteorjson` 확장 모듈을 일부 Windows 환경에서 불러오지 못해, `orjson`을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
+`langgraph-sdk` 0.4.16부터 새로 쓰는 JSON 확장 모듈을 일부 Windows 환경에서 불러오지 못해, 기존 JSON 모듈을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
 - 확인 환경(2026-12-16): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `pytest -v` 29건 통과(통합 7건 포함, backend=memory)
 
 ## 샘플 문의 (시연 순서)
@@ -273,4 +292,4 @@ python -m streamlit run app.py
 - 가상 주문 10건과 FAQ 20개는 시연을 위해 직접 작성한 데이터이며, 실제 쇼핑몰 약관이나 실제 인물·거래와 관계없습니다.
 - `docs/images/`의 실행 화면은 직접 캡처한 이미지입니다.
 - OpenAI API를 사용하므로 실행하려면 본인의 API 키가 필요하며, API 이용은 OpenAI 이용 약관을 따릅니다.
-- 이 프로젝트는 OpenAI, LangChain 등 사용한 서비스·라이브러리 제공사와 관계없는 개인 학습 프로젝트입니다.
+- 이 프로젝트는 OpenAI, LangChain 등 사용한 서비스·라이브러리 제공사와 관계없는 개인 프로젝트입니다.
