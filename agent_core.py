@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import TypedDict, Literal, Any
 
+import openai  # (추가) OpenAI 오류 종류(인증 실패·한도 초과·연결 실패 등)를 구분하기 위해 사용
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
@@ -21,9 +22,9 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import interrupt, Command
 
-# ── ChromaDB 불러오기 (보안 정책으로 막힌 PC 대비) ─────────
-# chromadb는 import할 때 grpc(텔레메트리용)를 함께 불러옵니다.
-# 회사 PC처럼 애플리케이션 제어 정책이 grpc DLL을 차단하면 여기서 ImportError가 납니다.
+# ── ChromaDB 불러오기 (불러올 수 없는 환경 대비) ─────────
+# chromadb는 import할 때 확장 모듈(DLL)을 함께 불러옵니다.
+# 실행 환경에 따라 이 확장 모듈을 불러오지 못하면 여기서 ImportError가 납니다.
 # 이때 프로그램 전체가 멈추지 않도록, 실패하면 메모리 벡터 저장소로 자동 전환합니다.
 try:
     from langchain_chroma import Chroma
@@ -197,7 +198,8 @@ def split_sentences(text: str) -> list[str]:
 
 # 승인 전에 실행을 약속하는 표현 (예: '취소 처리하겠습니다') → 승인(APPROVED) 전에는 제거
 # (수정) '연결'과 '~드리겠습니다' 추가: '상담원에게 연결해 드리겠습니다' 같은 약속도 걸러냄
-PROMISE_PATTERN = re.compile(r"(접수|처리|진행|취소|환불|연결)[^.!?]*(하겠습니다|드리겠습니다)")
+# (수정) '확인'과 '~보겠습니다' 추가: '배송 상태를 확인해보겠습니다' 같은 약속도 걸러냄
+PROMISE_PATTERN = re.compile(r"(접수|처리|진행|취소|환불|연결|확인)[^.!?]*(하겠습니다|드리겠습니다|보겠습니다)")
 
 # (추가) 승인/반려 결과를 다른 말로 되풀이하는 문장 (예: '환불 요청이 승인되어 접수되었습니다')
 # 확정 안내에 이미 결과 문장이 있으므로, 승인 단계를 거친 건에서는 제거
@@ -379,7 +381,12 @@ def build_cs_graph():
             result = check_refund_policy.invoke({"order_id": oid})
             logs.append(f"[tool] check_refund_policy(order_id={oid}) -> {result['decision']}")
         else:
-            result = judge_refund(None)
+            # (수정) 주문번호가 없으면 '주문 없음(NOT_FOUND)'으로 승인 대기에 보내지 않고,
+            #        주문번호를 알려 달라고 안내만 함 (승인 불필요). judge_refund 규칙은 그대로 둠
+            result = {
+                "decision": "NEED_ORDER_ID",
+                "reason": "환불 가능 여부를 확인하려면 주문번호(예: ORD-1002)가 필요합니다. 주문번호와 함께 다시 문의해 주세요.",
+            }
             logs.append(f"[evaluate_refund_policy] 주문번호 없음 -> {result['decision']}")
         needs = result["decision"] in ("NEED_APPROVAL", "NOT_FOUND")  # 이 두 경우만 승인 필요
         return {
@@ -491,7 +498,11 @@ def build_cs_graph():
             final = f"{notice} {supplement}".strip()
             logs.append(f"[generate_response] 확정 안내 + 보충 설명 (보충={'있음' if supplement else '없음'})")
         else:
-            final = llm_text
+            # (수정) 배송·계정 답변에도 같은 정리 적용: '연결해 드리겠습니다'처럼 실제로 하지 않는 약속 문장 제거
+            #        (확정 안내가 없으므로 notice는 빈 문자열, 승인 단계도 없으므로 None)
+            final = clean_supplement(llm_text, "", None)
+            if not final:  # 모든 문장이 걸러져 답변이 비면, 빈 답변 대신 LLM 원문을 그대로 사용
+                final = llm_text
             logs.append("[generate_response] 응답 생성 완료")
         return {"final_response": final, "trace_logs": logs}
 
@@ -534,6 +545,44 @@ def build_cs_graph():
     return g.compile(checkpointer=InMemorySaver())
 
 
+# ── (추가) 입력 검사와 오류 안내 (LLM 없이 동작하는 순수 함수) ──────
+MAX_MESSAGE_LENGTH = 200  # 문의 최대 글자 수 (과제 필수 범위 밖 추가 기능: 챗봇처럼 한 번에 한 문의만 짧게 받기 위함. 예시 문의는 20~30자)
+
+
+def validate_message(message: str | None) -> str | None:
+    """문의 입력을 검사합니다. 문제가 있으면 안내 문장을, 없으면 None을 돌려줍니다."""
+    text = (message or "").strip()  # None이 들어와도 빈 문자열로 처리
+    if not text:  # 빈 입력 또는 공백만 있는 입력
+        return "문의 내용을 입력하세요."
+    if len(text) > MAX_MESSAGE_LENGTH:  # 너무 긴 입력
+        return f"문의는 {MAX_MESSAGE_LENGTH}자 이내로 입력하세요. (현재 {len(text)}자)"
+    return None  # 문제 없음
+
+
+def describe_error(e: Exception) -> str:
+    """
+    오류 종류별로 사용자에게 보여 줄 한국어 안내 문장을 돌려줍니다.
+    오류 원문(영어 메시지, 키 일부 등)은 화면에 보여 주지 않습니다.
+    주의: 하위 종류(예: 시간 초과)를 상위 종류(연결 실패)보다 먼저 검사해야 합니다.
+    """
+    if isinstance(e, ValueError):  # 입력 검사에서 낸 오류 → 검사 문장 그대로
+        return str(e)
+    if isinstance(e, (openai.AuthenticationError, openai.PermissionDeniedError)):  # 키 오류·권한 없음
+        return "API 키가 올바르지 않거나 권한이 없습니다. .env의 OPENAI_API_KEY를 확인하세요."
+    if isinstance(e, openai.RateLimitError):  # 요청 한도 초과 (크레딧 부족도 이 종류로 옴)
+        if getattr(e, "code", None) == "insufficient_quota":  # 크레딧(사용 한도) 부족
+            return "OpenAI 사용 한도(크레딧)가 부족합니다. 결제 설정을 확인하세요."
+        return "요청이 많아 잠시 처리할 수 없습니다. 잠시 후 다시 시도하세요."
+    if isinstance(e, openai.APITimeoutError):  # 시간 초과 (연결 실패의 하위 종류라 먼저 검사)
+        return "응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요."
+    if isinstance(e, openai.APIConnectionError):  # 네트워크 연결 실패
+        return "OpenAI 서버에 연결할 수 없습니다. 네트워크(프록시·방화벽)를 확인하세요."
+    if isinstance(e, openai.InternalServerError):  # OpenAI 쪽 서버 오류
+        return "OpenAI 서버에 일시적인 문제가 있습니다. 잠시 후 다시 시도하세요."
+    # 그 밖의 오류: 원문 대신 오류 종류 이름만 보여 줌
+    return f"처리 중 예상하지 못한 오류가 발생했습니다. (오류 종류: {type(e).__name__})"
+
+
 # ── 실행 보조 함수 ─────────────────────────────────────────
 def new_thread_id() -> str:
     """요청마다 새 대화 ID를 만들어 이전 대화/승인 대기와 섞이지 않게 함."""
@@ -558,6 +607,10 @@ def init_state(user_message: str) -> dict[str, Any]:
 
 def start_cs_graph(graph, user_message: str) -> tuple[str, dict[str, Any]]:
     """새 thread_id로 상담을 시작하고 (thread_id, 결과)를 돌려줍니다."""
+    # (추가) 화면을 거치지 않고 직접 호출해도 잘못된 입력은 그래프 실행 전에 막음 (API 호출 없음)
+    problem = validate_message(user_message)
+    if problem:
+        raise ValueError(problem)
     thread_id = new_thread_id()
     out = graph.invoke(init_state(user_message), config={"configurable": {"thread_id": thread_id}})
     return thread_id, out

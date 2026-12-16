@@ -10,7 +10,9 @@ from agent_core import (
     ORDERS, FAQS, init_db, fetch_order, judge_refund,
     build_cs_graph, start_cs_graph, resume_cs_graph,
     clean_supplement,  # (추가) 보충 설명 정리 함수 단위 테스트용
+    MAX_MESSAGE_LENGTH, validate_message, describe_error,  # (추가) 입력 검사·오류 안내 단위 테스트용
 )
+import openai  # (추가) 오류 종류별 안내 테스트에서 OpenAI 예외 종류를 흉내 내기 위해 사용
 
 
 # ───────────── 단위 테스트 (API 불필요) ─────────────
@@ -93,6 +95,50 @@ def test_clean_drops_none_marker():
     assert clean_supplement("없음", NOTICE_APPROVED, "APPROVED") == ""
 
 
+def test_clean_removes_promise_without_notice():
+    # (추가) 배송·계정 답변(확정 안내 없음, 승인 단계 없음): 실제로 하지 않는 약속 문장은 지우고 FAQ 안내는 남김
+    faq = "결제 후 출고는 영업일 기준 1~3일 이내 진행됩니다."
+    llm = f"주문하신 상품의 배송 상태를 확인해보겠습니다. {faq} 추가 문의가 있으시면 상담원에게 연결해 드리겠습니다."
+    assert clean_supplement(llm, "", None) == faq
+
+
+# ───────────── (추가) 입력 검사·오류 안내 단위 테스트 (API 불필요) ─────────────
+def test_validate_message():
+    assert validate_message("") == "문의 내용을 입력하세요."            # 빈 입력
+    assert validate_message("   \n ") == "문의 내용을 입력하세요."      # 공백만
+    assert validate_message(None) == "문의 내용을 입력하세요."          # 값 없음
+    assert validate_message("가" * MAX_MESSAGE_LENGTH) is None                                  # 정확히 제한 글자 수(200자)는 통과
+    assert f"{MAX_MESSAGE_LENGTH}자 이내" in validate_message("가" * (MAX_MESSAGE_LENGTH + 1))  # 제한보다 1자 많으면(201자) 거부
+    assert validate_message("ORD-1002 환불하고 싶어요.") is None        # 정상 문의
+
+
+def make_error(cls, code=None):
+    """OpenAI 예외는 실제 HTTP 응답이 있어야 만들 수 있으므로, 생성 절차를 건너뛰고 종류만 흉내 냄."""
+    e = cls.__new__(cls)
+    e.code = code  # 크레딧 부족 구분용 오류 코드
+    return e
+
+
+def test_describe_error_by_type():
+    assert "API 키" in describe_error(make_error(openai.AuthenticationError))         # 인증 실패
+    assert "크레딧" in describe_error(make_error(openai.RateLimitError, "insufficient_quota"))  # 크레딧 부족
+    assert "잠시 후" in describe_error(make_error(openai.RateLimitError))              # 요청 한도 초과
+    assert "시간이 초과" in describe_error(make_error(openai.APITimeoutError))        # 시간 초과
+    assert "연결할 수 없습니다" in describe_error(make_error(openai.APIConnectionError))  # 연결 실패
+
+
+def test_describe_error_hides_raw_message():
+    # 그 밖의 오류는 원문(비밀값이 섞일 수 있음) 대신 오류 종류 이름만 보여 줌
+    msg = describe_error(RuntimeError("secret-detail-123"))
+    assert "RuntimeError" in msg and "secret-detail-123" not in msg
+
+
+def test_start_rejects_empty_message():
+    # 그래프 실행 전에 막히므로 graph가 없어도(None) 되고 API도 호출하지 않음
+    with pytest.raises(ValueError):
+        start_cs_graph(None, "   ")
+
+
 # ───────────── 통합 테스트 (OpenAI 호출) ─────────────
 @pytest.fixture(scope="module")
 def graph():
@@ -124,6 +170,15 @@ def test_already_canceled_no_interrupt(graph):
     _, out = start_cs_graph(graph, "ORD-1010 환불해 주세요.")
     assert out["refund_decision"] == "ALREADY_CANCELED"
     assert "__interrupt__" not in out  # 안내만, 승인 없음
+
+
+def test_refund_without_order_id(graph):
+    # (추가) 과제 예시 문의: 주문번호가 없으면 승인 대기 없이 주문번호를 요청
+    _, out = start_cs_graph(graph, "구매한 상품을 환불하고 싶습니다.")
+    assert out["intent"] == "refund_request"
+    assert out["refund_decision"] == "NEED_ORDER_ID"
+    assert "__interrupt__" not in out
+    assert "주문번호" in out["final_response"]
 
 
 def test_hitl_escalation_approved(graph):
