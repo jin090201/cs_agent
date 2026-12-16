@@ -63,14 +63,17 @@ ORDERS = [
 
 # ── FAQ 20개 (ID, 분류, 내용) ────────────────────────────────
 FAQS = [
-    ("FAQ-01", "delivery_inquiry", "출고는 결제 후 영업일 기준 1~3일 이내 진행되며 택배사 사정에 따라 지연될 수 있습니다."),
+    # (보강) '배송 며칠 걸리나요?' 같은 질문에 검색되도록 '배송 기간 안내' 문구 추가
+    ("FAQ-01", "delivery_inquiry", "배송 기간 안내: 출고는 결제 후 영업일 기준 1~3일 이내 진행되며 택배사 사정에 따라 지연될 수 있습니다."),
     ("FAQ-02", "delivery_inquiry", "배송지연 상태일 경우 물량·기상 요인 확인 후 안내드리며 2영업일 이상 지연 시 우선 확인합니다."),
     ("FAQ-03", "delivery_inquiry", "배송중 상태에서는 수령지 변경이 어렵고 반송 후 재주문이 필요할 수 있습니다."),
     ("FAQ-04", "delivery_inquiry", "송장번호는 집하 스캔 당일 저녁 또는 익일 오전에 조회됩니다."),
     ("FAQ-05", "delivery_inquiry", "부재중 시 문 앞 또는 경비실/무인택배함에 위탁 보관 후 알림이 발송됩니다."),
     ("FAQ-06", "refund_request", "단순 변심 환불은 수령 후 7일 이내 미개봉 상태일 때 신청 가능합니다."),
-    ("FAQ-07", "refund_request", "수령 후 7일 경과 시 단순 변심 환불이 제한되며 예외 건은 담당자 승인이 필요합니다."),
-    ("FAQ-08", "refund_request", "개봉·사용된 상품이나 건강식품·위생용품은 환불이 제한될 수 있습니다."),
+    # (보강) '받은 지 열흘 됐는데 환불되나요?' 같은 질문에 검색되도록 '기간 경과 환불' 문구 추가
+    ("FAQ-07", "refund_request", "기간 경과 환불: 수령 후 7일이 지나면 단순 변심 환불이 제한되며 예외 건은 담당자 승인이 필요합니다."),
+    # (보강) '포장을 뜯었는데 환불되나요?' 같은 질문에 검색되도록 '개봉 상품 환불', '포장 개봉' 문구 추가
+    ("FAQ-08", "refund_request", "개봉 상품 환불: 포장을 개봉했거나 사용한 상품, 건강식품·위생용품은 환불이 제한될 수 있습니다."),
     ("FAQ-09", "refund_request", "단순 변심 반품비는 고객 부담, 오배송·불량 등 판매자 귀책은 무료입니다."),
     ("FAQ-10", "refund_request", "환불금은 반품 검수 완료 후 영업일 기준 2~3일 이내 환원됩니다."),
     ("FAQ-11", "refund_request", "상품준비중 단계에서는 즉시 취소 및 전액 환불이 가능합니다."),
@@ -176,6 +179,68 @@ def judge_refund(order: dict[str, Any] | None) -> dict[str, str]:
     return {"decision": "NEED_APPROVAL", "reason": "알 수 없는 주문 상태라 담당자 확인이 필요합니다."}
 
 
+# ── 고정 안내 문장 (LLM이 바꾸지 못하도록 코드로 확정) ──────────
+# 승인/반려 결과별 문장. 환불 문의와 상담원 연결 문의의 표현을 나눕니다.
+APPROVAL_NOTICE = {
+    ("refund_request", "APPROVED"): "담당자 승인이 완료되어 요청이 접수되었습니다.",
+    ("refund_request", "REJECTED"): "담당자 검토 결과 요청하신 처리는 어렵습니다.",
+    ("human_escalation", "APPROVED"): "상담원 연결 요청이 승인되어 접수되었습니다.",
+    ("human_escalation", "REJECTED"): "상담원 연결 요청은 현재 처리가 어렵습니다.",
+}
+
+
+def split_sentences(text: str) -> list[str]:
+    """문장 끝(. ! ? 와 줄바꿈) 기준으로 나눕니다. 앞뒤 공백·따옴표는 제거합니다."""
+    pieces = re.split(r"(?<=[.!?])\s+|\n+", text)
+    return [p.strip().strip("\"'“”‘’ ") for p in pieces if p.strip().strip("\"'“”‘’ ")]
+
+
+# 승인 전에 실행을 약속하는 표현 (예: '취소 처리하겠습니다') → 승인(APPROVED) 전에는 제거
+PROMISE_PATTERN = re.compile(r"(접수|처리|진행|취소|환불)[^.!?]*하겠습니다")
+
+
+def clean_supplement(llm_text: str, notice: str, approval_decision: str | None) -> str:
+    """
+    LLM이 쓴 보충 설명에서 쓸모없는 문장을 코드로 걸러냅니다. (LLM 없이 동작하는 순수 함수)
+    - 확정 안내와 겹치는 문장 (LLM이 확정 안내를 따라 쓰는 경우)
+    - '없음' 같은 표시용 단어
+    - 승인 전인데 '처리하겠습니다'처럼 실행을 약속하는 문장
+    - 같은 문장의 반복
+    """
+    notice_sents = split_sentences(notice)  # 확정 안내를 문장 단위로 분리
+    kept: list[str] = []
+    for sent in split_sentences(llm_text):
+        if sent.rstrip(".") in ("없음", "해당 없음"):  # 표시용 단어 제거
+            continue
+        if any(sent in ns or ns in sent for ns in notice_sents):  # 확정 안내와 겹치면 제거
+            continue
+        if approval_decision != "APPROVED" and PROMISE_PATTERN.search(sent):  # 승인 전 실행 약속 제거
+            continue
+        if sent in kept:  # 같은 문장 반복 제거
+            continue
+        kept.append(sent)
+    return " ".join(kept)
+
+
+def build_fixed_notice(state: dict[str, Any]) -> str:
+    """
+    답변 맨 앞에 그대로 붙일 확정 안내 문장을 만듭니다. (LLM 없이 동작하는 순수 함수)
+    - 환불 판정이 있으면 judge_refund가 만든 판정 사유 문장을 그대로 사용
+    - 승인 단계를 거쳤으면 승인/반려 결과 문장을 덧붙임
+    - 배송·계정 문의처럼 판정·승인이 없으면 빈 문자열 → LLM이 FAQ로 전체 답변 작성
+    """
+    parts: list[str] = []
+    if state.get("refund_reason"):  # 환불 판정 사유 (예: '상품준비중 단계라 즉시 취소 및 전액 환불이 가능합니다.')
+        parts.append(state["refund_reason"])
+    decision = state.get("approval_decision")
+    if decision:  # 담당자 승인/반려를 거친 경우
+        notice = APPROVAL_NOTICE.get((state.get("intent"), decision))
+        if notice is None:  # 예상 밖 조합이면 의도와 무관한 기본 문장 사용
+            notice = "담당자 승인이 완료되었습니다." if decision == "APPROVED" else "담당자 검토 결과 처리가 어렵습니다."
+        parts.append(notice)
+    return " ".join(parts)
+
+
 # ── Agent가 호출하는 Tool 2개 ───────────────────────────────
 @tool
 def get_order(order_id: str) -> dict:
@@ -191,8 +256,33 @@ def check_refund_policy(order_id: str) -> dict:
 
 # ── FAQ 검색기 (ChromaDB 우선, 안 되면 메모리 저장소) ──────
 def get_retriever(persist_dir: Path = CHROMA_DIR):
+    """기존 호환용: FAQ 벡터 저장소를 만들고 상위 3건을 찾는 검색기(retriever)를 돌려줍니다."""
+    return get_faq_store(persist_dir).as_retriever(search_kwargs={"k": 3})  # 상위 3건 검색
+
+
+def search_faq(store, query: str, intent: str | None, k: int = 3) -> list[Document]:
+    """
+    문의 유형(intent)과 같은 분류(cat)의 FAQ 안에서만 상위 k건을 찾습니다.
+    - 예: 배송 문의는 배송 FAQ(FAQ-01~05) 안에서만 검색 → 엉뚱한 FAQ가 섞이는 것을 막음
+    - 해당 분류에서 결과가 없으면 전체 FAQ에서 다시 검색합니다.
+    """
+    docs: list[Document] = []
+    if intent:
+        if isinstance(store, InMemoryVectorStore):
+            # 메모리 저장소: 문서 하나씩 검사하는 함수로 필터
+            docs = store.similarity_search(query, k=k, filter=lambda d: d.metadata.get("cat") == intent)
+        else:
+            # ChromaDB: 메타데이터 조건(dict)으로 필터
+            docs = store.similarity_search(query, k=k, filter={"cat": intent})
+    if not docs:  # 분류 필터 결과가 없거나 intent가 없으면 전체 검색
+        docs = store.similarity_search(query, k=k)
+    return docs
+
+
+def get_faq_store(persist_dir: Path = CHROMA_DIR):
     """FAQ를 벡터화해 저장하고, 저장된 개수가 FAQS와 다르면 자동으로 다시 만듭니다.
-    ChromaDB를 쓸 수 없는 환경이면 InMemoryVectorStore(메모리 저장, 실행마다 새로 임베딩)를 씁니다."""
+    ChromaDB를 쓸 수 없는 환경이면 InMemoryVectorStore(메모리 저장, 실행마다 새로 임베딩)를 씁니다.
+    반환값: 벡터 저장소 객체 (search_faq에서 분류 필터 검색에 사용)"""
     global VECTOR_BACKEND  # 어떤 저장소를 썼는지 실행 로그에 남기기 위해 전역 변수 갱신
     embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
     docs = [
@@ -216,12 +306,12 @@ def get_retriever(persist_dir: Path = CHROMA_DIR):
                 persist_directory=str(persist_dir),
             )
         VECTOR_BACKEND = "chroma"
-        return vs.as_retriever(search_kwargs={"k": 3})  # 상위 3건 검색
+        return vs  # 저장소 객체 반환 (검색은 search_faq / get_retriever에서)
 
     # 2) ChromaDB를 못 쓰면 메모리 벡터 저장소 사용 (같은 임베딩, 코사인 유사도 검색)
     vs = InMemoryVectorStore.from_documents(documents=docs, embedding=embeddings)
     VECTOR_BACKEND = "memory"
-    return vs.as_retriever(search_kwargs={"k": 3})  # 상위 3건 검색
+    return vs  # 저장소 객체 반환 (검색은 search_faq / get_retriever에서)
 
 
 # ── 그래프 생성 ───────────────────────────────────────────
@@ -230,7 +320,7 @@ def build_cs_graph():
         raise RuntimeError("OPENAI_API_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.")
 
     init_db(DB_PATH)
-    retriever = get_retriever(CHROMA_DIR)
+    faq_store = get_faq_store(CHROMA_DIR)  # FAQ 벡터 저장소 (문의 유형별 필터 검색에 사용)
     llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 
     # 1) 의도 분류 + 주문번호 추출
@@ -304,11 +394,12 @@ def build_cs_graph():
     # 5) FAQ 검색 (RAG)
     def retrieve_faq(state: CSState) -> dict:
         logs = list(state.get("trace_logs", []))
-        docs = retriever.invoke(state["user_message"])
+        # 문의 유형(intent)과 같은 분류의 FAQ 안에서 상위 3건 검색 (없으면 전체 검색)
+        docs = search_faq(faq_store, state["user_message"], state.get("intent"), k=3)
         faq_list = [f"[{d.metadata.get('faq_id')}] {d.page_content}" for d in docs]
-        # 검색 결과와 함께 사용한 벡터 저장소(chroma/memory)도 로그에 표시
+        # 검색 결과와 함께 사용한 벡터 저장소(chroma/memory)와 분류 필터도 로그에 표시
         logs.append(
-            f"[retrieve_faq] {len(faq_list)}건 검색 (backend={VECTOR_BACKEND}): "
+            f"[retrieve_faq] {len(faq_list)}건 검색 (backend={VECTOR_BACKEND}, cat={state.get('intent')}): "
             + ", ".join(d.metadata.get("faq_id", "?") for d in docs)
         )
         return {"faq_docs": faq_list, "trace_logs": logs}
@@ -316,31 +407,77 @@ def build_cs_graph():
     # 6) 최종 답변 생성
     def generate_response(state: CSState) -> dict:
         logs = list(state.get("trace_logs", []))
+
+        # ── 프롬프트에 넣을 정보 조립 ──
+        # 값이 없는 항목(예: 승인이 필요 없는 건의 승인결과)은 줄 자체를 넣지 않습니다.
+        # '승인결과: 해당 없음' 같은 줄이 있으면 LLM이 그 값을 답변에 옮겨 적기 때문입니다.
+        context_lines = [f"문의유형: {state['intent']}"]
+        if state.get("order_id"):  # 주문번호가 있을 때만 주문 정보 표시
+            context_lines.append(f"주문정보: {state.get('order_info') or '조회된 주문 없음'}")
+        if state.get("refund_decision"):  # 환불 문의일 때만 판정 표시
+            context_lines.append(f"환불판정: {state['refund_decision']}")
+            context_lines.append(f"환불판정 사유: {state.get('refund_reason') or ''}")
+        if state.get("approval_decision"):  # 담당자 승인 단계를 거쳤을 때만 승인결과 표시
+            context_lines.append(f"승인결과: {state['approval_decision']}")
+        context_lines.append("FAQ:\n" + "\n".join(state.get("faq_docs", [])))
+        context = "\n".join(context_lines)
+
+        # ── 확정 안내 문장 (코드로 고정, LLM이 바꾸지 못함) ──
+        notice = build_fixed_notice(state)
+        if notice:
+            # 판정·승인 결과가 있으면: 확정 안내는 코드가 답변 맨 앞에 붙이고, LLM은 보충 설명만 작성
+            mode = (
+                f"[작성 방식] 다음 확정 안내는 답변 맨 앞에 그대로 붙어 고객에게 전달됩니다: \"{notice}\"\n"
+                "확정 안내를 반복하거나 바꾸지 말고, FAQ에서 고객에게 도움이 되는 보충 정보만 1~2문장으로 쓰세요. "
+                "보충할 내용이 없으면 '없음'이라고만 쓰세요."
+            )
+        else:
+            # 배송·계정 문의처럼 판정·승인이 없으면: 기존처럼 LLM이 FAQ로 전체 답변 작성
+            mode = "[작성 방식] FAQ를 근거로 고객 문의에 대한 전체 답변을 작성하세요."
+
         prompt = ChatPromptTemplate.from_messages([
             ("system", (
                 "당신은 고객센터 상담원입니다. 아래 제공된 정보만 근거로 한국어로 간결하고 정확하게 답변하세요.\n"
                 "규칙:\n"
-                "- 실제 결제/환불 처리는 하지 않으며 안내와 접수 결과만 알려줍니다.\n"
+                # (수정) 기존 '안내와 접수 결과만 알려줍니다'가 승인 없는 건에도 '접수'를 쓰게 만들어 문구 변경
+                "- 실제 결제/환불 처리는 하지 않으며, '접수'는 승인결과가 APPROVED일 때만 안내합니다.\n"
                 "- 환불판정 사유가 있으면 그대로 따릅니다. 판정을 바꾸지 마세요.\n"
-                "- 승인결과가 APPROVED이면 담당자가 승인해 접수되었다고, REJECTED이면 처리가 어렵다고 안내하세요.\n"
+                # (수정) 반려 시 '환불 판정이 REJECTED'처럼 판정과 승인결과를 섞지 않도록 문구 구체화
+                "- 승인결과가 APPROVED이면 담당자가 승인해 접수되었다고, "
+                "REJECTED이면 '담당자 검토 결과 처리가 어렵다'고 안내하세요. "
+                "APPROVED·REJECTED 같은 코드 값은 답변에 그대로 쓰지 마세요.\n"
+                # (추가) FAQ에 없는 기간·숫자(예: '2~7일')를 지어내지 않도록 하는 규칙
+                "- 기간·금액·횟수 등 숫자는 FAQ와 주문정보에 있는 값만 쓰세요.\n"
+                # 승인이 필요 없는 건(예: ELIGIBLE)에서 LLM이 승인 이야기를 지어내지 않도록 추가한 규칙
+                "- 승인결과가 '해당 없음'이면 승인이나 담당자 검토에 대해 언급하지 마세요.\n"
+                # 정보에 없는 후속 절차(예: '담당자가 처리할 예정')를 만들어내지 않도록 추가한 규칙
+                "- 제공된 정보에 없는 후속 절차(담당자 처리 예정 등)를 지어내지 마세요.\n"
+                # 승인 전에는 실행을 약속하지 않도록 추가한 규칙 (실제 환불 실행은 범위 밖)
+                "- 승인결과가 APPROVED가 아니면 '접수하겠습니다', '처리하겠습니다'처럼 실행을 약속하지 말고 "
+                "'가능합니다' 수준으로 안내하세요.\n"
                 "- 정보에 없는 내용은 추측하지 말고 상담원 연결을 안내하세요.\n\n"
-                "문의유형: {intent}\n주문정보: {order_info}\n"
-                "환불판정: {refund_decision}\n환불판정 사유: {refund_reason}\n"
-                "승인결과: {approval_decision}\nFAQ:\n{faq_docs}"
+                "{mode}\n\n"
+                "{context}"
             )),
             ("human", "{user_message}"),
         ])
         ans = (prompt | llm).invoke({
-            "intent": state["intent"],
-            "order_info": state.get("order_info") or "없음",
-            "refund_decision": state.get("refund_decision") or "해당 없음",
-            "refund_reason": state.get("refund_reason") or "해당 없음",
-            "approval_decision": state.get("approval_decision") or "해당 없음",
-            "faq_docs": "\n".join(state.get("faq_docs", [])),
+            "mode": mode,                        # 작성 방식 (보충만 / 전체 답변)
+            "context": context,                  # 위에서 조립한 정보 (빈 항목 제외)
             "user_message": state["user_message"],
         })
-        logs.append("[generate_response] 응답 생성 완료")
-        return {"final_response": ans.content, "trace_logs": logs}
+        llm_text = ans.content.strip()
+
+        if notice:
+            # 확정 안내 + LLM 보충 설명을 합침.
+            # 보충 설명은 clean_supplement로 반복·'없음'·승인 전 실행 약속 문장을 걸러낸 뒤 사용
+            supplement = clean_supplement(llm_text, notice, state.get("approval_decision"))
+            final = f"{notice} {supplement}".strip()
+            logs.append(f"[generate_response] 확정 안내 + 보충 설명 (보충={'있음' if supplement else '없음'})")
+        else:
+            final = llm_text
+            logs.append("[generate_response] 응답 생성 완료")
+        return {"final_response": final, "trace_logs": logs}
 
     # ── 조건 분기 함수 ──
     def route_intent(state: CSState) -> str:
