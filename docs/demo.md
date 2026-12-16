@@ -69,42 +69,49 @@ python -m streamlit run app.py
 ```
 python -m pytest -v
 ```
-- 측정: 2026-12-16, Windows 11, Python 3.12.10, `tests/test_cs_agent.py` 전체(단위 17 + 통합 6)
-- 결과: **23 passed (20.02s)**, 벡터 저장소 backend=memory
+- 측정: 2026-12-16, Windows 11, Python 3.12.10, `tests/test_cs_agent.py` 전체(단위 22 + 통합 7)
+- 결과: **29 passed (22.00s)**, 벡터 저장소 backend=memory
 - 통합 테스트는 실제 OpenAI를 호출하므로 실행 시간이 매번 조금씩 다릅니다.
 
 ```text
-collected 23 items
+collected 29 items
 
-tests/test_cs_agent.py::test_data_counts PASSED                          [  4%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1002-ELIGIBLE] PASSED      [  9%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1009-ELIGIBLE] PASSED      [ 13%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1003-NEED_APPROVAL] PASSED [ 17%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1008-NEED_APPROVAL] PASSED [ 22%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1004-NEED_APPROVAL] PASSED [ 26%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1005-CANCEL_NOW] PASSED    [ 30%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1001-RETURN_AFTER_DELIVERY] PASSED [ 35%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1007-RETURN_AFTER_DELIVERY] PASSED [ 39%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1010-ALREADY_CANCELED] PASSED [ 43%]
-tests/test_cs_agent.py::test_unknown_order PASSED                        [ 48%]
-tests/test_cs_agent.py::test_sql_injection_is_harmless PASSED            [ 52%]
-tests/test_cs_agent.py::test_clean_removes_restated_outcome PASSED       [ 57%]
-tests/test_cs_agent.py::test_clean_keeps_escalation_faq_after_approval PASSED [ 61%]
-tests/test_cs_agent.py::test_clean_removes_connect_promise_before_approval PASSED [ 65%]
-tests/test_cs_agent.py::test_clean_keeps_faq_info_after_rejection PASSED [ 70%]
-tests/test_cs_agent.py::test_clean_drops_none_marker PASSED              [ 74%]
-tests/test_cs_agent.py::test_delivery PASSED                             [ 78%]
-tests/test_cs_agent.py::test_account_faq PASSED                          [ 83%]
-tests/test_cs_agent.py::test_refund_eligible_no_interrupt PASSED         [ 87%]
-tests/test_cs_agent.py::test_already_canceled_no_interrupt PASSED        [ 91%]
+tests/test_cs_agent.py::test_data_counts PASSED                          [  3%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1002-ELIGIBLE] PASSED      [  6%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1009-ELIGIBLE] PASSED      [ 10%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1003-NEED_APPROVAL] PASSED [ 13%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1008-NEED_APPROVAL] PASSED [ 17%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1004-NEED_APPROVAL] PASSED [ 20%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1005-CANCEL_NOW] PASSED    [ 24%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1001-RETURN_AFTER_DELIVERY] PASSED [ 27%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1007-RETURN_AFTER_DELIVERY] PASSED [ 31%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1010-ALREADY_CANCELED] PASSED [ 34%]
+tests/test_cs_agent.py::test_unknown_order PASSED                        [ 37%]
+tests/test_cs_agent.py::test_sql_injection_is_harmless PASSED            [ 41%]
+tests/test_cs_agent.py::test_clean_removes_restated_outcome PASSED       [ 44%]
+tests/test_cs_agent.py::test_clean_keeps_escalation_faq_after_approval PASSED [ 48%]
+tests/test_cs_agent.py::test_clean_removes_connect_promise_before_approval PASSED [ 51%]
+tests/test_cs_agent.py::test_clean_keeps_faq_info_after_rejection PASSED [ 55%]
+tests/test_cs_agent.py::test_clean_drops_none_marker PASSED              [ 58%]
+tests/test_cs_agent.py::test_clean_removes_promise_without_notice PASSED [ 62%]
+tests/test_cs_agent.py::test_validate_message PASSED                     [ 65%]
+tests/test_cs_agent.py::test_describe_error_by_type PASSED               [ 68%]
+tests/test_cs_agent.py::test_describe_error_hides_raw_message PASSED     [ 72%]
+tests/test_cs_agent.py::test_start_rejects_empty_message PASSED          [ 75%]
+tests/test_cs_agent.py::test_delivery PASSED                             [ 79%]
+tests/test_cs_agent.py::test_account_faq PASSED                          [ 82%]
+tests/test_cs_agent.py::test_refund_eligible_no_interrupt PASSED         [ 86%]
+tests/test_cs_agent.py::test_already_canceled_no_interrupt PASSED        [ 89%]
+tests/test_cs_agent.py::test_refund_without_order_id PASSED              [ 93%]
 tests/test_cs_agent.py::test_hitl_escalation_approved PASSED             [ 96%]
 tests/test_cs_agent.py::test_hitl_refund_exception_rejected PASSED       [100%]
 
-============================= 23 passed in 20.02s =============================
+============================= 29 passed in 22.00s =============================
 ```
 
 ## 시연 시 주의
 - 판정 코드, 승인 여부, 확정 안내 문장은 항상 같습니다. 그 뒤의 보충 설명은 LLM 답변이라 실행할 때마다 표현이 조금씩 다를 수 있습니다.
 - 승인 대기 상태는 메모리에만 저장됩니다. 대기 중에 브라우저를 새로고침하거나 서버를 다시 켜면 그 건은 이어서 처리할 수 없습니다. 이때는 문의를 새로 입력하면 됩니다.
 - 실행 화면의 고객명과 주문 정보는 모두 가상 데이터입니다. 캡처할 때 브라우저 주소창, 탭, 바탕화면에 다른 개인 정보가 찍히지 않았는지 확인합니다.
+- 문의는 200자까지 입력됩니다. 빈 입력이나 공백만 입력하면 경고가 나옵니다.
 - 실제 결제·환불은 실행되지 않습니다. "접수되었습니다"는 승인 결과를 안내하는 문장입니다.

@@ -1,4 +1,4 @@
-# 이 PC의 보안 정책이 meteorjson DLL을 막아서, orjson을 쓰는 버전으로 고정
+# 일부 Windows 환경에서 meteorjson 확장 모듈을 불러오지 못해, orjson을 쓰는 버전으로 고정
 # (langgraph-sdk 0.4.16부터 meteorjson 사용, langgraph 1.3.2부터 sdk 0.4.16 이상 요구)
 langgraph==1.3.1
 langgraph-sdk==0.4.15
