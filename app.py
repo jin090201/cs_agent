@@ -107,4 +107,5 @@ with right:
     if out:
         st.write(f"의도: `{out.get('intent')}` | 주문: `{out.get('order_id')}` | 환불판정: `{out.get('refund_decision')}`")
         for line in out.get("trace_logs", []):
-            st.code(line, language="text")
+            # wrap_lines=True: 긴 로그가 오른쪽에서 잘리지 않도록 줄바꿈해서 표시
+            st.code(line, language="text", wrap_lines=True)
