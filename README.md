@@ -3,6 +3,41 @@
 LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `interrupt()` Human-in-the-Loop를 결합한 고객 상담 Agent입니다.
 실제 결제·환불은 실행하지 않고, 안내와 판정, 승인 흐름까지만 구현했습니다.
 
+## 과제 요구 사항 대응
+| 구분 | 요구 사항 | 구현 |
+|---|---|---|
+| 필수 기능 | 고객 문의 의도 분류 | `classify_intent`: LLM 구조화 출력으로 4가지 유형 분류 |
+| | FAQ 기반 RAG 검색 | `retrieve_faq` + `search_faq`: 임베딩 유사도 검색, 상위 3건 |
+| | 가상 주문 정보 조회 | Tool `get_order` → SQLite `cs_orders.db` |
+| | 환불 정책 안내 | Tool `check_refund_policy` → 규칙 코드 `judge_refund` |
+| | 담당자 승인 요청 및 처리 | `interrupt()`로 일시 정지 → 승인/반려 버튼 → `Command(resume)`로 재개 |
+| | 상담 결과 표시 | Streamlit 답변 영역 |
+| 개발 범위 | FAQ 20개 / 가상 주문 10건 / 문의 유형 4가지 | `test_data_counts`로 개수 확인 |
+| | 실제 환불·결제 제외 | 안내·판정·승인까지만 구현 ([한계와 범위 밖](#한계와-범위-밖) 참고) |
+| 공통 조건 | LLM API 연동 | OpenAI `gpt-4o-mini`(분류·답변), `text-embedding-3-small`(FAQ 임베딩) |
+| | AI Agent 프레임워크 | LangGraph `StateGraph` |
+| | Tool 1개 이상 | `@tool` 2개: `get_order`, `check_refund_policy` |
+| | 입력·결과 UI | Streamlit (`app.py`) |
+| | 진행 과정·도구 호출 내역 표시 | 화면의 "실행 로그" (`[tool] get_order(order_id=ORD-1002) -> found=True` 등) |
+| | 정상·예외 테스트 5건 이상 | 29건 ([테스트](#테스트) 참고) |
+| | GitHub 소스·사용 설명서 | 이 저장소와 README |
+| 산출물 | 실행 프로그램 / 소스 / README / 시연 자료 | `app.py` / `agent_core.py` 등 / 이 문서 / [docs/demo.md](docs/demo.md) |
+| 학습 목표 | 조건 분기 / RAG / Human-in-the-Loop | 조건 분기 2곳(문의 유형, 승인 필요 여부) / FAQ 검색 / `interrupt()` 승인 |
+
+- Tool은 LLM이 직접 고르는 방식이 아니라, 그래프의 정해진 단계(`lookup_order`, `evaluate_refund_policy`)에서 호출합니다. 환불 판정처럼 결과가 항상 같아야 하는 일을 LLM의 선택에 맡기지 않으려고 이렇게 설계했습니다.
+
+## 추가 개선 사항 (과제 필수 범위 밖)
+1. **답변 정확도 개선**: LLM이 승인이 필요 없는 건에 승인을 언급하거나 처리를 약속하고, FAQ에 없는 기간을 지어내는 문제가 있었습니다. 판정·승인 결과 문장은 코드로 고정하고, LLM 보충 설명은 `clean_supplement`로 걸러 해결했습니다([답변 생성 방식](#답변-생성-방식) 참고).
+2. **문의 유형별 FAQ 검색**: 문의 유형과 같은 분류의 FAQ 안에서만 검색해 다른 유형의 FAQ가 섞이지 않게 했습니다(`search_faq`, 결과가 없으면 전체 검색).
+3. **주문번호 보조 추출**: LLM이 주문번호를 놓치면 정규식(`ORD-XXXX`)으로 한 번 더 찾습니다.
+4. **주문번호 없는 환불 문의 처리**: 과제 예시 문의 "구매한 상품을 환불하고 싶습니다."처럼 주문번호가 없으면 처음에는 '주문 없음'으로 판정되어 담당자 승인 대기로 넘어갔습니다. 판정 전 단계에서 승인 없이 주문번호를 요청하도록(`NEED_ORDER_ID`) 바꿨습니다.
+5. **약속 문장 정리 확대**: 배송·계정 답변에서도 "확인해보겠습니다", "상담원에게 연결해 드리겠습니다"처럼 실제로 하지 않는 약속 문장이 나와, 같은 정리(`clean_supplement`)를 이 답변에도 적용했습니다(2026-12-16 배송 예시 문의 3회 실행에서 약속 문장 0회).
+6. **입력 검사와 오류 안내**: 빈 입력을 막고 문의를 200자로 제한합니다. 예시 문의(20~30자)보다 넉넉하면서 한 번에 한 문의만 받도록 정한 값입니다. OpenAI 오류는 원문 대신 종류별 한국어 안내로 보여 줍니다([입력 검사와 오류 안내](#입력-검사와-오류-안내) 참고).
+7. **안전한 기본값**: 예상 밖의 승인 값은 반려로 처리하고, SQL 인젝션 형태의 입력이 무해한지 테스트로 확인합니다.
+8. **실행 환경 대응**: ChromaDB를 불러올 수 없으면 메모리 벡터 저장소로 자동 전환하고, 실행 로그에 사용 중인 저장소와 검색 분류를 표시합니다.
+9. **테스트 확대**: 요구 기준 5건보다 많은 29건 (단위 22 + 통합 7, 2026-12-16 기준)
+10. **문서화**: 아키텍처 다이어그램, 시연 문서, 오류 안내표, 한계 정리, 라이선스·출처 표기
+
 ## 처리 흐름
 ```text
 classify_intent ─┬─ refund_request ─> lookup_order(Tool) ─> evaluate_refund_policy(Tool) ─┬─ 승인 필요 ─> human_approval ─┐
@@ -49,6 +84,7 @@ flowchart LR
 | 배송완료 + 7일 초과 또는 개봉 | 예외 처리 | **필요** |
 | 취소완료 | 이미 취소됨 안내 | 불필요 |
 | 주문 없음 | 담당자 확인 | **필요** |
+| 주문번호를 말하지 않음 | 주문번호 요청 (`NEED_ORDER_ID`, 판정 전 단계) | 불필요 |
 
 ## 데이터 범위 (시연용 가상 데이터)
 ### 가상 주문 10건 (`cs_orders.db`, 실행 시 자동 생성)
@@ -86,7 +122,7 @@ LLM에게 판정·승인 결과를 문장으로 쓰게 했더니, 승인이 필�
 |---|---|---|
 | 확정 안내 | 코드 (`build_fixed_notice`) | `judge_refund`의 판정 사유 문장 + 승인/반려 결과 문장을 답변 맨 앞에 그대로 붙임 |
 | 보충 설명 | LLM (gpt-4o-mini) | 검색된 FAQ를 근거로 1~2문장 보충. 배송·계정 문의처럼 판정이 없으면 LLM이 전체 답변 작성 |
-| 보충 정리 | 코드 (`clean_supplement`) | 확정 안내와 겹치는 문장, "없음", 승인 전의 "처리하겠습니다"·"연결해 드리겠습니다"류 약속 문장, 승인·반려 후 결과를 다른 말로 되풀이하는 문장, 반복 문장 제거 |
+| 보충 정리 | 코드 (`clean_supplement`) | 확정 안내와 겹치는 문장, "없음", 승인 전의 "처리하겠습니다"·"연결해 드리겠습니다"·"확인해보겠습니다"류 약속 문장, 승인·반려 후 결과를 다른 말로 되풀이하는 문장, 반복 문장 제거. 약속 문장 제거는 확정 안내가 없는 배송·계정 답변에도 적용(모든 문장이 걸러지면 원문 사용) |
 | FAQ 검색 | 코드 (`search_faq`) | 문의 유형(intent)과 같은 분류의 FAQ 안에서만 상위 3건 검색, 결과가 없으면 전체 검색 |
 
 - 프롬프트에는 값이 있는 항목만 넣습니다(예: 승인 단계를 거치지 않았으면 `승인결과` 줄 자체를 뺌).
@@ -111,23 +147,23 @@ streamlit run app.py
 - FAQ 내용을 수정했다면 `chroma_cs_faq/` 폴더를 삭제한 뒤 다시 실행하세요.
 - 실행 중인 화면은 그래프를 한 번만 만들어 재사용하므로, 코드를 고친 뒤에는 `Ctrl + C`로 끄고 다시 실행해야 반영됩니다.
 
-### 실행 파일(.exe)이 차단되는 PC
-Device Guard 같은 애플리케이션 제어 정책이 가상환경의 `streamlit.exe`, `pytest.exe`를 막으면 `조직의 Device Guard 정책에 의해 차단되었습니다` 오류가 납니다.
-이때는 python으로 모듈을 실행하는 표준 방식을 쓰세요(보안 정책은 우회하지 않습니다).
+### 실행 파일(.exe)이 실행되지 않는 경우
+보안 설정에 따라 가상환경의 `streamlit.exe`, `pytest.exe` 같은 실행 파일이 실행되지 않을 수 있습니다.
+이때는 python으로 모듈을 실행하는 표준 방식을 쓰세요(보안 설정은 우회하지 않습니다).
 ```bash
 python -m pytest -v
 python -m streamlit run app.py
 ```
 
-### 보안 정책으로 ChromaDB가 막힌 PC
-chromadb는 import될 때 grpc를 함께 불러옵니다. 회사 PC처럼 애플리케이션 제어 정책이 grpc DLL을 차단하면 ChromaDB를 쓸 수 없습니다.
+### ChromaDB를 불러올 수 없는 경우
+실행 환경에 따라 chromadb가 사용하는 확장 모듈(DLL)을 불러오지 못해 import가 실패할 수 있습니다.
 이때는 LangChain `InMemoryVectorStore`로 **자동 전환**되며, 검색 방식(OpenAI 임베딩 + 코사인 유사도, 상위 3건)은 같습니다.
 - 사용 중인 저장소는 실행 로그의 `[retrieve_faq] ... (backend=chroma 또는 memory)`에서 확인할 수 있습니다.
 - 메모리 저장소는 디스크에 저장하지 않으므로 실행할 때마다 FAQ 20개를 다시 임베딩합니다(소액 비용).
 
 ### LangGraph 버전 고정 이유
-`langgraph-sdk` 0.4.16부터 쓰는 `meteorjson` DLL도 같은 정책으로 차단되어, `orjson`을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
-- 확인 환경(2026-12-16): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.7.0, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `pytest -v` 23건 통과(통합 6건 포함, backend=memory)
+`langgraph-sdk` 0.4.16부터 새로 쓰는 `meteorjson` 확장 모듈을 일부 Windows 환경에서 불러오지 못해, `orjson`을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
+- 확인 환경(2026-12-16): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `pytest -v` 29건 통과(통합 7건 포함, backend=memory)
 
 ## 샘플 문의 (시연 순서)
 | 문의 | 판정 코드 | 승인 | 기대 결과 |
@@ -140,6 +176,7 @@ chromadb는 import될 때 grpc를 함께 불러옵니다. 회사 PC처럼 애플
 | `ORD-1007 환불 가능한가요?` | RETURN_AFTER_DELIVERY | 불필요 | 배송지연 → 수령 후 반품 안내 |
 | `ORD-1010 환불해 주세요.` | ALREADY_CANCELED | 불필요 | 이미 취소된 주문 안내 |
 | `ORD-9999 환불해 주세요.` | NOT_FOUND | **필요** | 없는 주문 → 승인 대기 |
+| `구매한 상품을 환불하고 싶습니다.` | NEED_ORDER_ID | 불필요 | 주문번호가 없어 주문번호(예: ORD-1002)를 요청 |
 | `상담원 연결해 주세요.` | (human_escalation) | **필요** | 승인 시 상담원 연결 접수 + 운영시간(FAQ-20) 안내 |
 | `배송은 보통 며칠 걸리나요?` | (delivery_inquiry) | 불필요 | FAQ-01 근거로 출고 1~3영업일 안내 |
 | `회원 탈퇴하면 적립금은 어떻게 되나요?` | (account_policy) | 불필요 | FAQ-14 근거로 적립금 소멸 안내 |
@@ -147,20 +184,21 @@ chromadb는 import될 때 grpc를 함께 불러옵니다. 회사 PC처럼 애플
 판정 코드와 승인 여부는 코드로 정해지므로 항상 같고, 보충 설명 문장은 LLM 답변이라 실행할 때마다 조금씩 달라질 수 있습니다.
 
 ## 테스트
-`tests/test_cs_agent.py` 총 23건 (2026-12-16 Windows 11 PC에서 23건 통과, 20.02s)
+`tests/test_cs_agent.py` 총 29건 (2026-12-16 Windows 11 PC에서 29건 통과, 22.00s)
 
 | 구분 | 건수 | 내용 | API 키 |
 |---|---|---|---|
-| 단위 | 17 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9종(ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 5종(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거) | 불필요 |
-| 통합 | 6 | 배송 문의, 계정 FAQ, 환불 가능(승인 없이 완료), 이미 취소(승인 없음), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED) | 필요 |
+| 단위 | 22 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9종(ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6종(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4종(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단) | 불필요 |
+| 통합 | 7 | 배송 문의, 계정 FAQ, 환불 가능(승인 없이 완료), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED) | 필요 |
 
-### 통합 테스트 시나리오 6건
+### 통합 테스트 시나리오 7건
 | 테스트 | 입력 | 확인하는 것 |
 |---|---|---|
 | `test_delivery` | `ORD-1007 배송 언제 되나요?` | 주문번호가 있어도 배송 문의(`delivery_inquiry`)로 분류, 답변 생성 |
 | `test_account_faq` | `회원 탈퇴는 어떻게 하나요?` | 계정 문의(`account_policy`)로 분류, 답변 생성 |
 | `test_refund_eligible_no_interrupt` | `ORD-1002 환불하고 싶어요.` | 판정 `ELIGIBLE`, 승인 대기 없이 답변까지 완료 |
 | `test_already_canceled_no_interrupt` | `ORD-1010 환불해 주세요.` | 판정 `ALREADY_CANCELED`, 승인 대기 없음 |
+| `test_refund_without_order_id` | `구매한 상품을 환불하고 싶습니다.` | 판정 `NEED_ORDER_ID`, 승인 대기 없음, 답변에 주문번호 요청 포함 |
 | `test_hitl_escalation_approved` | `상담원 연결해 주세요.` | `interrupt()`로 멈춤 → `APPROVED`로 재개 → 승인 결과 저장 |
 | `test_hitl_refund_exception_rejected` | `ORD-1003 환불 가능할까요?` | `interrupt()`로 멈춤 → `REJECTED`로 재개 → 반려 결과 저장 |
 
@@ -185,6 +223,22 @@ chromadb는 import될 때 grpc를 함께 불러옵니다. 회사 PC처럼 애플
 
 ![승인 후 답변](docs/images/03_approved.png)
 
+## 입력 검사와 오류 안내
+- **입력 검사** (`validate_message`): 빈 입력·공백만 있는 입력은 막고, 문의는 **200자 이내**로 제한합니다(`MAX_MESSAGE_LENGTH`). 화면 입력창도 200자까지만 입력됩니다. `start_cs_graph`를 직접 호출해도 그래프 실행 전에 같은 검사를 합니다.
+- **오류 안내** (`describe_error`): 오류 원문(영어 메시지, 키 일부 등) 대신 종류별 한국어 안내를 보여 줍니다.
+
+| 오류 종류 | 화면 안내 |
+|---|---|
+| 인증 실패·권한 없음 | API 키가 올바르지 않거나 권한이 없습니다. .env의 OPENAI_API_KEY를 확인하세요. |
+| 크레딧 부족 | OpenAI 사용 한도(크레딧)가 부족합니다. 결제 설정을 확인하세요. |
+| 요청 한도 초과 | 요청이 많아 잠시 처리할 수 없습니다. 잠시 후 다시 시도하세요. |
+| 시간 초과 | 응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요. |
+| 연결 실패 | OpenAI 서버에 연결할 수 없습니다. 네트워크(프록시·방화벽)를 확인하세요. |
+| OpenAI 서버 오류 | OpenAI 서버에 일시적인 문제가 있습니다. 잠시 후 다시 시도하세요. |
+| 그 밖의 오류 | 처리 중 예상하지 못한 오류가 발생했습니다. (오류 종류 이름만 표시) |
+
+- 승인 처리 중 오류가 나면 승인 대기 화면이 그대로 남아 버튼을 다시 누를 수 있습니다.
+
 ## 한계와 범위 밖
 - **범위 밖**: 실제 결제·환불 실행, 로그인·회원가입, 클라우드 배포
 - **결제·환불 미연동**: "접수되었습니다"는 승인 결과를 안내하는 문장일 뿐이며, 결제 시스템이나 주문 상태를 실제로 바꾸지 않습니다.
@@ -193,10 +247,30 @@ chromadb는 import될 때 grpc를 함께 불러옵니다. 회사 PC처럼 애플
   - 브라우저를 새로고침하면 화면이 기억하던 `thread_id`가 사라져 대기 중인 건을 다시 불러올 수 없습니다.
   - 여러 서버나 여러 담당자가 같은 승인 대기 목록을 공유할 수 없습니다.
   - 실서비스라면 SQLite·Postgres 같은 영구 저장 체크포인터와 승인 대기 목록 화면이 필요합니다.
-- **비용**: 요청마다 OpenAI를 호출합니다. 일일 호출 제한은 없습니다.
+- **비용**: 요청마다 OpenAI를 호출합니다. 문의 길이는 200자로 제한하지만, 일일 호출 횟수 제한은 없습니다.
 - **FAQ 검색 한계**: 임베딩 유사도 검색이라 표현이 많이 다르면 관련 FAQ를 놓칠 수 있습니다. 예: "포장을 뜯었는데 환불되나요?"에서 FAQ-08(개봉 상품)이 상위 3건에 들지 않음. 주문번호가 있는 환불 문의는 판정 문장이 코드로 고정되어 있어 영향이 작습니다.
 - **ChromaDB 갱신**: FAQ 개수가 바뀔 때만 자동으로 재색인합니다. 내용만 바꾼 경우에는 `chroma_cs_faq/`를 삭제해야 합니다.
 - **데이터**: 주문 10건과 고객명은 시연용 가상 데이터입니다.
 
 ## 폴더 구조
-`agent_core.py`(그래프·DB·Tool·답변 생성), `app.py`(Streamlit UI), `tests/test_cs_agent.py`(테스트), `pytest.ini`, `requirements.txt`, `docs/demo.md`(시연 순서), `docs/images/`(캡처 이미지)
+`agent_core.py`(그래프·DB·Tool·답변 생성), `app.py`(Streamlit UI), `tests/test_cs_agent.py`(테스트), `pytest.ini`, `requirements.txt`, `docs/demo.md`(시연 순서), `docs/images/`(캡처 이미지), `LICENSE`(MIT 라이선스)
+
+## 라이선스
+이 프로젝트는 MIT 라이선스를 따릅니다. 자세한 내용은 [LICENSE](LICENSE) 파일을 참고하시기 바랍니다. (개발자: Jin)
+
+### 사용한 오픈소스 (2026-12-16 설치 버전 기준)
+| 패키지 | 버전 | 라이선스 |
+|---|---|---|
+| langgraph / langgraph-sdk | 1.3.1 / 0.4.15 | MIT |
+| langchain / langchain-core / langchain-openai / langchain-chroma | 1.5.3 / 1.9.5 / 1.8.10 / 1.2.0 | MIT |
+| pydantic / pytest | 2.14.4 / 9.2.0 | MIT |
+| openai / streamlit / chromadb | 3.70.0 / 1.68.0 / 1.5.9 | Apache-2.0 |
+| python-dotenv | 1.2.4 | BSD-3-Clause |
+
+- 이 저장소에는 위 패키지의 소스를 포함하지 않으며, `requirements.txt`로 설치해 사용합니다. 각 패키지의 라이선스는 해당 프로젝트를 따릅니다.
+
+### 데이터와 자료 출처
+- 가상 주문 10건과 FAQ 20개는 시연을 위해 직접 작성한 데이터이며, 실제 쇼핑몰 약관이나 실제 인물·거래와 관계없습니다.
+- `docs/images/`의 실행 화면은 직접 캡처한 이미지입니다.
+- OpenAI API를 사용하므로 실행하려면 본인의 API 키가 필요하며, API 이용은 OpenAI 이용 약관을 따릅니다.
+- 이 프로젝트는 OpenAI, LangChain 등 사용한 서비스·라이브러리 제공사와 관계없는 개인 학습 프로젝트입니다.
