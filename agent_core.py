@@ -196,7 +196,16 @@ def split_sentences(text: str) -> list[str]:
 
 
 # 승인 전에 실행을 약속하는 표현 (예: '취소 처리하겠습니다') → 승인(APPROVED) 전에는 제거
-PROMISE_PATTERN = re.compile(r"(접수|처리|진행|취소|환불)[^.!?]*하겠습니다")
+# (수정) '연결'과 '~드리겠습니다' 추가: '상담원에게 연결해 드리겠습니다' 같은 약속도 걸러냄
+PROMISE_PATTERN = re.compile(r"(접수|처리|진행|취소|환불|연결)[^.!?]*(하겠습니다|드리겠습니다)")
+
+# (추가) 승인/반려 결과를 다른 말로 되풀이하는 문장 (예: '환불 요청이 승인되어 접수되었습니다')
+# 확정 안내에 이미 결과 문장이 있으므로, 승인 단계를 거친 건에서는 제거
+# (수정) '승인되어/승인되었으므로/승인이 완료' 같은 결과 표현도 결과 되풀이로 봄
+#        ('승인 절차', '승인이 필요' 같은 FAQ 표현은 걸리지 않음)
+OUTCOME_PATTERN = re.compile(
+    r"(승인|검토)[^.!?]*(접수|어렵)|(접수|어렵)[^.!?]*(승인|검토)|승인(되|됐|이 완료)"
+)
 
 
 def clean_supplement(llm_text: str, notice: str, approval_decision: str | None) -> str:
@@ -204,7 +213,8 @@ def clean_supplement(llm_text: str, notice: str, approval_decision: str | None) 
     LLM이 쓴 보충 설명에서 쓸모없는 문장을 코드로 걸러냅니다. (LLM 없이 동작하는 순수 함수)
     - 확정 안내와 겹치는 문장 (LLM이 확정 안내를 따라 쓰는 경우)
     - '없음' 같은 표시용 단어
-    - 승인 전인데 '처리하겠습니다'처럼 실행을 약속하는 문장
+    - 승인 전인데 '처리하겠습니다', '연결해 드리겠습니다'처럼 실행을 약속하는 문장
+    - 승인/반려를 거친 건에서 결과를 다른 말로 되풀이하는 문장 (예: '승인되어 접수되었습니다')
     - 같은 문장의 반복
     """
     notice_sents = split_sentences(notice)  # 확정 안내를 문장 단위로 분리
@@ -215,6 +225,9 @@ def clean_supplement(llm_text: str, notice: str, approval_decision: str | None) 
         if any(sent in ns or ns in sent for ns in notice_sents):  # 확정 안내와 겹치면 제거
             continue
         if approval_decision != "APPROVED" and PROMISE_PATTERN.search(sent):  # 승인 전 실행 약속 제거
+            continue
+        # (추가) 승인/반려를 거친 건: 결과를 다른 말로 되풀이하는 문장 제거
+        if approval_decision and OUTCOME_PATTERN.search(sent):
             continue
         if sent in kept:  # 같은 문장 반복 제거
             continue
