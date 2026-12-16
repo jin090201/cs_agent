@@ -11,6 +11,7 @@ from agent_core import (
     build_cs_graph, start_cs_graph, resume_cs_graph,
     clean_supplement,  # (추가) 보충 설명 정리 함수 단위 테스트용
     MAX_MESSAGE_LENGTH, validate_message, describe_error,  # (추가) 입력 검사·오류 안내 단위 테스트용
+    pick_order_id, build_context,  # (추가) 주문번호 선택·답변 정보 조립 단위 테스트용
 )
 import openai  # (추가) 오류 종류별 안내 테스트에서 OpenAI 예외 종류를 흉내 내기 위해 사용
 
@@ -139,6 +140,35 @@ def test_start_rejects_empty_message():
         start_cs_graph(None, "   ")
 
 
+# ───────────── (추가) 주문번호 선택·답변 정보 조립 단위 테스트 (API 불필요) ─────────────
+def test_pick_order_id():
+    assert pick_order_id("ord-1003", "ord-1003 환불") == "ORD-1003"      # LLM 값이 소문자 → 대문자로 맞춤
+    assert pick_order_id(" ORD-1002 ", "") == "ORD-1002"                  # 앞뒤 공백 제거
+    assert pick_order_id("1003", "ORD-1003 환불 가능할까요?") == "ORD-1003"  # LLM 형식 틀림 → 원문에서 찾음
+    assert pick_order_id(None, "ORD-1003환불 가능할까요?") == "ORD-1003"   # 한글이 바로 붙어 있어도 찾음
+    assert pick_order_id(None, "ORD-10031 환불") is None                   # 숫자 5자리는 잘라 읽지 않음
+    assert pick_order_id(None, "구매한 상품을 환불하고 싶습니다.") is None  # 주문번호 없음
+
+
+def test_build_context_skips_order_line_without_lookup():
+    # 배송 문의는 주문 조회를 거치지 않으므로, 주문번호가 있어도 '조회된 주문 없음'을 넣지 않음
+    state = {"intent": "delivery_inquiry", "order_id": "ORD-1007", "order_info": None, "faq_docs": ["[FAQ-02] 배송지연 안내"]}
+    context = build_context(state)
+    assert "주문정보" not in context
+    assert "[FAQ-02] 배송지연 안내" in context
+
+
+def test_build_context_shows_order_for_refund():
+    # 환불 문의는 주문 조회를 거치므로 주문정보 줄을 넣음 (없는 주문이면 '조회된 주문 없음')
+    state = {"intent": "refund_request", "order_id": "ORD-9999", "order_info": None,
+             "refund_decision": "NOT_FOUND", "refund_reason": "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다.",
+             "faq_docs": []}
+    context = build_context(state)
+    assert "주문정보: 조회된 주문 없음" in context
+    assert "환불판정: NOT_FOUND" in context
+    assert "승인결과" not in context  # 승인 단계를 거치지 않았으면 승인결과 줄 없음
+
+
 # ───────────── 통합 테스트 (OpenAI 호출) ─────────────
 @pytest.fixture(scope="module")
 def graph():
@@ -164,6 +194,11 @@ def test_refund_eligible_no_interrupt(graph):
     assert out["refund_decision"] == "ELIGIBLE"
     assert "__interrupt__" not in out
     assert out["final_response"]
+    # (추가) 실행 로그에 Tool 호출 결과와 분기 판단이 기록되는지 확인
+    logs = out["trace_logs"]
+    assert "[tool] get_order(order_id=ORD-1002) -> found=True" in logs
+    assert "[tool] check_refund_policy(order_id=ORD-1002) -> ELIGIBLE" in logs
+    assert "[route] needs_approval=False -> retrieve_faq" in logs
 
 
 def test_already_canceled_no_interrupt(graph):
@@ -191,3 +226,30 @@ def test_hitl_refund_exception_rejected(graph):
     tid, out = start_cs_graph(graph, "ORD-1003 환불 가능할까요?")
     assert "__interrupt__" in out
     assert resume_cs_graph(graph, tid, "REJECTED")["approval_decision"] == "REJECTED"
+
+
+def test_hitl_refund_exception_approved(graph):
+    # (추가) 환불 예외 승인: 확정 안내(판정 사유 + 승인 결과 문장)가 답변 맨 앞에 붙는지 확인
+    tid, out = start_cs_graph(graph, "ORD-1003 환불 가능할까요?")
+    assert "__interrupt__" in out
+    assert "[route] needs_approval=True -> human_approval" in out["trace_logs"]  # 승인 대기 중에도 보이는 분기 로그
+    done = resume_cs_graph(graph, tid, "APPROVED")
+    assert done["approval_decision"] == "APPROVED"
+    assert done["final_response"].startswith("수령 후 10일이 지났습니다(7일 초과).")
+    assert "담당자 승인이 완료되어 요청이 접수되었습니다." in done["final_response"]
+
+
+def test_refund_not_found_needs_approval(graph):
+    # (추가) 목록에 없는 주문번호: NOT_FOUND 판정 후 승인 대기
+    _, out = start_cs_graph(graph, "ORD-9999 환불해 주세요.")
+    assert out["refund_decision"] == "NOT_FOUND"
+    assert "__interrupt__" in out
+    assert "[tool] get_order(order_id=ORD-9999) -> found=False" in out["trace_logs"]
+
+
+def test_hitl_unexpected_value_rejected(graph):
+    # (추가) 승인/반려가 아닌 값으로 재개하면 안전하게 반려(REJECTED) 처리
+    tid, out = start_cs_graph(graph, "상담원 연결해 주세요.")
+    assert "__interrupt__" in out
+    assert "[route] intent=human_escalation -> human_approval" in out["trace_logs"]
+    assert resume_cs_graph(graph, tid, "MAYBE")["approval_decision"] == "REJECTED"

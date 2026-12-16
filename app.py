@@ -3,6 +3,7 @@ import streamlit as st
 from agent_core import (
     build_cs_graph, start_cs_graph, resume_cs_graph,
     MAX_MESSAGE_LENGTH, validate_message, describe_error,  # (추가) 입력 검사·오류 안내
+    MissingApiKeyError,  # (추가) API 키 누락 전용 오류 (안내 문장을 그대로 보여 줘도 되는 오류)
 )
 
 st.set_page_config(page_title="cs_agent", layout="wide")
@@ -27,8 +28,11 @@ def load_graph():
 
 try:
     graph = load_graph()
-except Exception as e:  # API 키 누락 등
+except MissingApiKeyError as e:  # (수정) API 키 누락: 직접 작성한 안내 문장이라 그대로 보여 줌
     st.error(f"초기화 오류: {e}")
+    st.stop()
+except Exception as e:  # (수정) 그 밖의 오류(FAQ 임베딩 중 OpenAI 오류 등): 원문 대신 종류별 안내
+    st.error(f"초기화 오류: {describe_error(e)}")
     st.stop()
 
 

@@ -16,7 +16,7 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | LLM | OpenAI `gpt-4o-mini` | 의도 분류(구조화 출력), 보충 설명 작성 |
 | 관계형 DB | SQLite (`cs_orders.db`) | 가상 주문 10건 조회 |
 | UI | Streamlit 1.68.0 | 문의 입력, 실행 로그, 승인·반려 버튼 |
-| 테스트 | pytest 9.2.0 | 단위 22건 + 통합 7건 |
+| 테스트 | pytest 9.2.0 | 단위 25건 + 통합 10건 |
 | 언어 | Python 3.12.10 (3.10 이상) | |
 
 | 핵심 학습 요소 | 구현 |
@@ -40,8 +40,8 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | | AI Agent 프레임워크 | LangGraph `StateGraph` |
 | | Tool 1개 이상 | `@tool` 2개: `get_order`, `check_refund_policy` |
 | | 입력·결과 UI | Streamlit (`app.py`) |
-| | 진행 과정·도구 호출 내역 표시 | 화면의 "실행 로그" (`[tool] get_order(order_id=ORD-1002) -> found=True` 등) |
-| | 정상·예외 테스트 5건 이상 | 29건 ([테스트](#테스트) 참고) |
+| | 진행 과정·도구 호출 내역 표시 | 화면의 "실행 로그" (Tool 호출 `[tool] get_order(order_id=ORD-1002) -> found=True`, 분기 판단 `[route] needs_approval=False -> retrieve_faq` 등) |
+| | 정상·예외 테스트 5건 이상 | 35건 ([테스트](#테스트) 참고) |
 | | GitHub 소스·사용 설명서 | 이 저장소와 README |
 | 산출물 | 실행 프로그램 / 소스 / README / 시연 자료 | `app.py` / `agent_core.py` 등 / 이 문서 / [docs/demo.md](docs/demo.md) |
 | 학습 목표 | 조건 분기 / RAG / Human-in-the-Loop | 조건 분기 2곳(문의 유형, 승인 필요 여부) / FAQ 검색 / `interrupt()` 승인 |
@@ -52,13 +52,13 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 
 1. **답변 정확도 개선**: 승인이 필요 없는 건에도 LLM이 승인을 언급하거나 처리를 약속하고, FAQ에 없는 기간을 지어내는 문제가 있었습니다. 판정·승인 결과 문장은 코드로 고정하고, LLM 보충 설명은 `clean_supplement`로 걸러 해결했습니다([답변 생성 방식](#답변-생성-방식) 참고).
 2. **문의 유형별 FAQ 검색**: 문의 유형과 같은 분류의 FAQ 안에서만 검색해 다른 유형의 FAQ가 섞이지 않게 했습니다(`search_faq`, 결과가 없으면 전체 검색).
-3. **주문번호 보조 추출**: LLM이 주문번호를 놓치면 정규식(`ORD-XXXX`)으로 한 번 더 찾습니다.
+3. **주문번호 보조 추출**: LLM이 주문번호를 놓치면 정규식(`ORD-XXXX`)으로 한 번 더 찾습니다. LLM 값은 대문자로 맞춘 뒤 형식(`ORD-` + 숫자 4자리)을 검사하고, 형식이 틀리면 정규식 결과를 씁니다(`pick_order_id`).
 4. **주문번호 없는 환불 문의 처리**: 요구 사항의 예시 문의 "구매한 상품을 환불하고 싶습니다."처럼 주문번호가 없으면 처음에는 '주문 없음'으로 판정되어 담당자 승인 대기로 넘어갔습니다. 판정 전 단계에서 승인 없이 주문번호를 요청하도록(`NEED_ORDER_ID`) 바꿨습니다.
 5. **약속 문장 정리 확대**: 배송·계정 답변에서도 "확인해보겠습니다", "상담원에게 연결해 드리겠습니다"처럼 실제로 하지 않는 약속 문장이 나와서, 같은 정리 기능(`clean_supplement`)을 이 답변에도 적용했습니다(2026-12-16 배송 예시 문의 3회 실행에서 약속 문장 0회).
 6. **입력 검사와 오류 안내**: 빈 입력을 막고 문의를 200자로 제한합니다. 예시 문의(20~30자)보다 넉넉하면서 한 번에 한 문의만 받도록 정한 값입니다. OpenAI 오류는 원문 대신 종류별 한국어 안내로 보여 줍니다([입력 검사와 오류 안내](#입력-검사와-오류-안내) 참고).
 7. **안전한 기본값**: 예상 밖의 승인 값은 반려로 처리하고, SQL 인젝션 형태의 입력이 무해한지 테스트로 확인합니다.
 8. **실행 환경 대응**: ChromaDB를 불러올 수 없으면 메모리 벡터 저장소로 자동 전환하고, 실행 로그에 사용 중인 저장소와 검색 분류를 표시합니다.
-9. **테스트 확대**: 요구 기준(5건 이상)보다 많은 29건을 작성했습니다(단위 22 + 통합 7, 2026-12-16 기준).
+9. **테스트 확대**: 요구 기준(5건 이상)보다 많은 35건을 작성했습니다(단위 25 + 통합 10, 2026-12-16 기준).
 10. **문서화**: 아키텍처 다이어그램, 시연 문서, 오류 안내표, 한계, 라이선스·출처를 정리했습니다.
 
 ## 처리 흐름
@@ -99,7 +99,8 @@ flowchart LR
 | `account_policy` 계정·탈퇴·개인정보 | 회원 탈퇴는 어떻게 하나요? | FAQ 검색 → 답변 | 불필요 | 7개 (FAQ-13~19) |
 | `human_escalation` 상담원 연결·민원 | 상담원과 직접 이야기하고 싶어요. | 승인 대기 → FAQ 검색 → 답변 | **항상 필요** | 1개 (FAQ-20) |
 
-- 의도 분류는 LLM(gpt-4o-mini)이 하고, 주문번호(`ORD-XXXX`)는 LLM이 놓치면 정규식으로 한 번 더 찾습니다.
+- 의도 분류는 LLM(gpt-4o-mini)이 하고, 주문번호(`ORD-XXXX`)는 LLM이 놓치거나 형식이 틀리면 정규식으로 한 번 더 찾습니다.
+- 분기 판단은 실행 로그에 `[route]` 줄로 남습니다(예: `[route] intent=refund_request -> lookup_order`).
 - 배송·계정·상담원 연결의 예시는 요구 사항의 예시 문의입니다. 요구 사항의 환불 예시 문의 "구매한 상품을 환불하고 싶습니다."처럼 주문번호가 없으면 주문번호를 요청합니다([환불 판정 규칙](#환불-판정-규칙)의 `NEED_ORDER_ID`).
 
 ## 환불 판정 규칙
@@ -202,7 +203,7 @@ python -m streamlit run app.py
 ### LangGraph 버전 고정 이유
 
 `langgraph-sdk` 0.4.16부터 새로 쓰는 JSON 확장 모듈을 일부 Windows 환경에서 불러오지 못해, 기존 JSON 모듈을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
-- 확인 환경(2026-12-16): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 29건 통과(통합 7건 포함, backend=memory)
+- 확인 환경(2026-12-16): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 35건 통과(통합 10건 포함, backend=memory)
 
 ## 샘플 문의 (시연 순서)
 
@@ -225,24 +226,27 @@ python -m streamlit run app.py
 
 ## 테스트
 
-`tests/test_cs_agent.py` 총 29건 (2026-12-16 Windows 11 PC에서 29건 통과, 22.00s)
+`tests/test_cs_agent.py` 총 35건 (2026-12-16 Windows 11 PC에서 35건 통과, 33.90s)
 
 | 구분 | 건수 | 내용 | API 키 |
 |---|---|---|---|
-| 단위 | 22 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9건(판정 코드 5종: ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6건(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4건(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단) | 불필요 |
-| 통합 | 7 | 배송 문의, 계정 문의, 환불 가능(승인 없이 완료), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED) | 필요 |
+| 단위 | 25 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9건(판정 코드 5종: ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6건(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4건(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단), 주문번호 선택 1건(대문자 변환·형식 검사·숫자 5자리 거부), 답변 정보 조립 2건(조회하지 않은 주문의 주문정보 줄 제외, 환불 문의의 주문정보·판정 표시) | 불필요 |
+| 통합 | 10 | 배송 문의, 계정 문의, 환불 가능(승인 없이 완료, Tool·분기 로그 기록), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED), 환불 예외 승인(APPROVED), 없는 주문(NOT_FOUND 승인 대기), 예상 밖 재개 값(반려 처리) | 필요 |
 
-### 통합 테스트 시나리오 7건
+### 통합 테스트 시나리오 10건
 
 | 테스트 | 입력 | 확인하는 것 |
 |---|---|---|
 | `test_delivery` | `ORD-1007 배송 언제 되나요?` | 주문번호가 있어도 배송 문의(`delivery_inquiry`)로 분류, 답변 생성 |
 | `test_account_faq` | `회원 탈퇴는 어떻게 하나요?` | 계정 문의(`account_policy`)로 분류, 답변 생성 |
-| `test_refund_eligible_no_interrupt` | `ORD-1002 환불하고 싶어요.` | 판정 `ELIGIBLE`, 승인 대기 없이 답변까지 완료 |
+| `test_refund_eligible_no_interrupt` | `ORD-1002 환불하고 싶어요.` | 판정 `ELIGIBLE`, 승인 대기 없이 답변까지 완료, 실행 로그에 Tool 호출 결과와 분기 판단 기록 |
 | `test_already_canceled_no_interrupt` | `ORD-1010 환불해 주세요.` | 판정 `ALREADY_CANCELED`, 승인 대기 없음 |
 | `test_refund_without_order_id` | `구매한 상품을 환불하고 싶습니다.` | 판정 `NEED_ORDER_ID`, 승인 대기 없음, 답변에 주문번호 요청 포함 |
 | `test_hitl_escalation_approved` | `상담원 연결해 주세요.` | `interrupt()`로 멈춤 → `APPROVED`로 재개 → 승인 결과 저장 |
 | `test_hitl_refund_exception_rejected` | `ORD-1003 환불 가능할까요?` | `interrupt()`로 멈춤 → `REJECTED`로 재개 → 반려 결과 저장 |
+| `test_hitl_refund_exception_approved` | `ORD-1003 환불 가능할까요?` | 승인 대기 중 로그에 `[route] needs_approval=True -> human_approval` → `APPROVED`로 재개 → 답변 맨 앞에 판정 사유와 승인 결과 문장 |
+| `test_refund_not_found_needs_approval` | `ORD-9999 환불해 주세요.` | 판정 `NOT_FOUND`, `get_order` 결과 `found=False`, 승인 대기 |
+| `test_hitl_unexpected_value_rejected` | `상담원 연결해 주세요.` | 승인·반려가 아닌 값(`MAYBE`)으로 재개하면 반려(`REJECTED`)로 처리 |
 
 답변 문장은 LLM이 생성해 매번 달라질 수 있으므로, 테스트는 답변 내용 대신 분류·판정·승인 결과와 답변이 비어 있지 않은지를 확인합니다.
 
@@ -269,7 +273,7 @@ python -m streamlit run app.py
 ## 입력 검사와 오류 안내
 
 - **입력 검사** (`validate_message`): 빈 입력·공백만 있는 입력은 막고, 문의는 **200자 이내**로 제한합니다(`MAX_MESSAGE_LENGTH`). 화면 입력창도 200자까지만 입력됩니다. `start_cs_graph`를 직접 호출해도 그래프 실행 전에 같은 검사를 합니다.
-- **오류 안내** (`describe_error`): 오류 원문(영어 메시지, 키 일부 등) 대신 종류별 한국어 안내를 보여 줍니다.
+- **오류 안내** (`describe_error`): 오류 원문(영어 메시지, 키 일부 등) 대신 종류별 한국어 안내를 보여 줍니다. 화면을 처음 띄울 때 나는 초기화 오류도 같은 방식으로 안내하고, API 키 누락(`MissingApiKeyError`)만 직접 작성한 안내 문장을 그대로 보여 줍니다.
 
 | 오류 종류 | 화면 안내 |
 |---|---|

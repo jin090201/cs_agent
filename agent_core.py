@@ -111,6 +111,67 @@ class IntentResult(BaseModel):
     order_id: str | None = Field(default=None, description="ORD-XXXX 형식 주문번호, 없으면 null")
 
 
+# (추가) API 키 누락 전용 오류 종류
+# 화면에서 이 오류만 안내 문장을 그대로 보여 주고, 그 밖의 오류는 원문 대신 종류별 안내(describe_error)를 보여 줌
+class MissingApiKeyError(RuntimeError):
+    """OPENAI_API_KEY가 없을 때 build_cs_graph가 내는 오류 (메시지는 직접 작성한 안내 문장)"""
+
+
+# ── (추가) 주문번호 선택 (LLM 없이 동작하는 순수 함수 → 단위 테스트 가능) ──
+# 'ORD-' + 숫자 4자리. 앞에 영문·숫자가 붙거나(XORD-1003) 뒤에 숫자가 더 있으면(ORD-10031) 주문번호로 보지 않음
+# \b 대신 이렇게 쓰는 이유: 한글도 글자(\w)로 취급돼 'ORD-1003환불'에서 \b가 맞지 않기 때문
+ORDER_ID_PATTERN = re.compile(r"(?<![A-Z0-9])ORD-\d{4}(?!\d)")
+
+
+def pick_order_id(llm_order_id: str | None, message: str) -> str | None:
+    """
+    LLM이 추출한 주문번호와 문의 원문을 받아 최종 주문번호를 고릅니다.
+    - LLM 값은 앞뒤 공백 제거 + 대문자로 바꾼 뒤 'ORD-숫자 4자리' 형식일 때만 사용 (예: 'ord-1003' → 'ORD-1003')
+    - LLM 값이 없거나 형식이 틀리면 문의 원문에서 정규식으로 찾음
+    - 둘 다 없으면 None
+    """
+    llm_oid = (llm_order_id or "").strip().upper()
+    if re.fullmatch(r"ORD-\d{4}", llm_oid):  # 형식이 맞는 LLM 값 → 그대로 사용
+        return llm_oid
+    m = ORDER_ID_PATTERN.search((message or "").upper())  # LLM이 놓쳤거나 형식이 틀리면 원문에서 다시 찾음
+    return m.group(0) if m else None
+
+
+# ── (추가) 분기 판단 (조건 분기 함수와 실행 로그가 같은 판단을 쓰도록 한 곳에 둠) ──
+def next_step_after_intent(intent: str | None) -> str:
+    """문의 유형별 다음 단계: 상담원 연결 → 담당자 승인, 환불 → 주문 조회, 그 외(배송·계정) → FAQ 검색"""
+    if intent == "human_escalation":
+        return "human_approval"
+    if intent == "refund_request":
+        return "lookup_order"
+    return "retrieve_faq"
+
+
+def next_step_after_refund(needs_approval: bool) -> str:
+    """환불 판정 후 다음 단계: 승인 필요 → 담당자 승인, 아니면 → FAQ 검색"""
+    return "human_approval" if needs_approval else "retrieve_faq"
+
+
+# ── (추가) 답변 프롬프트에 넣을 정보 조립 (LLM 없이 동작하는 순수 함수 → 단위 테스트 가능) ──
+def build_context(state: dict[str, Any]) -> str:
+    """
+    값이 있는 항목만 줄로 만듭니다. (예: 승인이 필요 없는 건은 승인결과 줄 자체를 넣지 않음)
+    '승인결과: 해당 없음' 같은 줄이 있으면 LLM이 그 값을 답변에 옮겨 적기 때문입니다.
+    """
+    context_lines = [f"문의유형: {state.get('intent')}"]
+    # (수정) 주문정보 줄은 실제로 주문을 조회한 환불 문의에만 넣음
+    # 배송·상담원 문의는 주문 조회 단계를 거치지 않으므로, 주문번호가 있어도 '조회된 주문 없음'이라고 잘못 전하지 않게 함
+    if state.get("order_id") and state.get("intent") == "refund_request":
+        context_lines.append(f"주문정보: {state.get('order_info') or '조회된 주문 없음'}")
+    if state.get("refund_decision"):  # 환불 문의일 때만 판정 표시
+        context_lines.append(f"환불판정: {state['refund_decision']}")
+        context_lines.append(f"환불판정 사유: {state.get('refund_reason') or ''}")
+    if state.get("approval_decision"):  # 담당자 승인 단계를 거쳤을 때만 승인결과 표시
+        context_lines.append(f"승인결과: {state['approval_decision']}")
+    context_lines.append("FAQ:\n" + "\n".join(state.get("faq_docs", [])))
+    return "\n".join(context_lines)
+
+
 # ── SQLite ───────────────────────────────────────────────
 def init_db(db_path: Path = DB_PATH) -> None:
     """orders 테이블을 만들고 가상 주문 10건을 넣습니다(이미 있으면 덮어씀)."""
@@ -333,7 +394,8 @@ def get_faq_store(persist_dir: Path = CHROMA_DIR):
 # ── 그래프 생성 ───────────────────────────────────────────
 def build_cs_graph():
     if not os.getenv("OPENAI_API_KEY", "").strip():
-        raise RuntimeError("OPENAI_API_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.")
+        # (수정) 전용 오류 종류로 내서, 화면이 이 안내 문장만 그대로 보여 줄 수 있게 함
+        raise MissingApiKeyError("OPENAI_API_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.")
 
     init_db(DB_PATH)
     faq_store = get_faq_store(CHROMA_DIR)  # FAQ 벡터 저장소 (문의 유형별 필터 검색에 사용)
@@ -343,8 +405,6 @@ def build_cs_graph():
     def classify_intent(state: CSState) -> dict:
         logs = list(state.get("trace_logs", []))
         msg = state["user_message"]
-        m = re.search(r"ORD-\d{4}", msg.upper())  # LLM이 못 찾을 때를 대비한 정규식
-        fallback_oid = m.group(0) if m else None
 
         prompt = ChatPromptTemplate.from_messages([
             ("system", (
@@ -357,8 +417,11 @@ def build_cs_graph():
             ("human", "{msg}"),
         ])
         res = (prompt | llm.with_structured_output(IntentResult)).invoke({"msg": msg})
-        oid = res.order_id or fallback_oid
+        # (수정) LLM 값은 대문자·형식 검사 후 사용, 틀리거나 없으면 원문에서 정규식으로 다시 찾음
+        oid = pick_order_id(res.order_id, msg)
         logs.append(f"[classify_intent] intent={res.intent}, order_id={oid}")
+        # (추가) 분기 판단을 로그에 남김 (조건 분기 함수 route_intent와 같은 판단 함수 사용)
+        logs.append(f"[route] intent={res.intent} -> {next_step_after_intent(res.intent)}")
         return {"intent": res.intent, "order_id": oid, "trace_logs": logs}
 
     # 2) 주문 조회 (Tool 호출)
@@ -389,6 +452,9 @@ def build_cs_graph():
             }
             logs.append(f"[evaluate_refund_policy] 주문번호 없음 -> {result['decision']}")
         needs = result["decision"] in ("NEED_APPROVAL", "NOT_FOUND")  # 이 두 경우만 승인 필요
+        # (추가) 승인 필요 여부와 다음 단계를 로그에 남김
+        # interrupt로 멈춘 노드의 로그는 저장되지 않으므로, 승인 대기 중에도 승인 단계로 간 사실이 이 줄로 보임
+        logs.append(f"[route] needs_approval={needs} -> {next_step_after_refund(needs)}")
         return {
             "refund_decision": result["decision"],
             "refund_reason": result["reason"],
@@ -430,18 +496,8 @@ def build_cs_graph():
         logs = list(state.get("trace_logs", []))
 
         # ── 프롬프트에 넣을 정보 조립 ──
-        # 값이 없는 항목(예: 승인이 필요 없는 건의 승인결과)은 줄 자체를 넣지 않습니다.
-        # '승인결과: 해당 없음' 같은 줄이 있으면 LLM이 그 값을 답변에 옮겨 적기 때문입니다.
-        context_lines = [f"문의유형: {state['intent']}"]
-        if state.get("order_id"):  # 주문번호가 있을 때만 주문 정보 표시
-            context_lines.append(f"주문정보: {state.get('order_info') or '조회된 주문 없음'}")
-        if state.get("refund_decision"):  # 환불 문의일 때만 판정 표시
-            context_lines.append(f"환불판정: {state['refund_decision']}")
-            context_lines.append(f"환불판정 사유: {state.get('refund_reason') or ''}")
-        if state.get("approval_decision"):  # 담당자 승인 단계를 거쳤을 때만 승인결과 표시
-            context_lines.append(f"승인결과: {state['approval_decision']}")
-        context_lines.append("FAQ:\n" + "\n".join(state.get("faq_docs", [])))
-        context = "\n".join(context_lines)
+        # (수정) 조립 규칙을 순수 함수 build_context로 옮김 (값이 없는 항목은 줄 자체를 넣지 않음, 단위 테스트 가능)
+        context = build_context(state)
 
         # ── 확정 안내 문장 (코드로 고정, LLM이 바꾸지 못함) ──
         notice = build_fixed_notice(state)
@@ -507,15 +563,14 @@ def build_cs_graph():
         return {"final_response": final, "trace_logs": logs}
 
     # ── 조건 분기 함수 ──
+    # (수정) 판단 규칙은 next_step_after_intent / next_step_after_refund에 두고, 실행 로그도 같은 함수를 씀
     def route_intent(state: CSState) -> str:
-        if state["intent"] == "human_escalation":
-            return "human_approval"
-        if state["intent"] == "refund_request":
-            return "lookup_order"
-        return "retrieve_faq"  # 배송/계정 문의는 FAQ 검색
+        # 상담원 연결 → human_approval, 환불 → lookup_order, 배송/계정 → retrieve_faq
+        return next_step_after_intent(state["intent"])
 
     def route_refund(state: CSState) -> str:
-        return "human_approval" if state.get("needs_approval") else "retrieve_faq"
+        # 승인 필요 → human_approval, 아니면 → retrieve_faq
+        return next_step_after_refund(bool(state.get("needs_approval")))
 
     # ── 그래프 조립 ──
     g = StateGraph(CSState)
