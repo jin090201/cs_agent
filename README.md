@@ -257,6 +257,7 @@ python -m streamlit run app.py
 ## 실행 화면
 
 시연 순서와 화면별 확인 포인트는 [docs/demo.md](docs/demo.md)에 정리했습니다.
+진행 현황, 버전별 변경 이력, 문제 해결 기록은 [docs/dev-log.md](docs/dev-log.md)에 있습니다.
 
 **환불 가능(ORD-1002)**: 답변과 실행 로그(Tool 호출 내역)
 
@@ -307,7 +308,7 @@ python -m streamlit run app.py
 
 ## 폴더 구조
 
-`agent_core.py`(그래프·DB·Tool·답변 생성), `app.py`(Streamlit UI), `tests/test_cs_agent.py`(테스트), `pytest.ini`, `requirements.txt`, `docs/demo.md`(시연 순서), `docs/images/`(캡처 이미지), `LICENSE`(MIT 라이선스)
+`agent_core.py`(그래프·DB·Tool·답변 생성), `app.py`(Streamlit UI), `tests/test_cs_agent.py`(테스트), `pytest.ini`, `requirements.txt`, `docs/demo.md`(시연 순서), `docs/dev-log.md`(진행 현황·문제 해결 기록), `docs/images/`(캡처 이미지), `LICENSE`(MIT 라이선스)
 
 ## 라이선스
 
