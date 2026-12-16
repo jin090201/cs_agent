@@ -34,7 +34,7 @@ except (ImportError, OSError) as e:  # DLL 차단, 패키지 미설치 등
     CHROMA_AVAILABLE = False         # ChromaDB 사용 불가 → 메모리 저장소 사용
     CHROMA_IMPORT_ERROR = f"{type(e).__name__}: {e}"
 
-# 실제로 사용 중인 벡터 저장소 이름 (get_retriever 실행 후 "chroma" 또는 "memory")
+# 실제로 사용 중인 벡터 저장소 이름 (get_faq_store 실행 후 "chroma" 또는 "memory")
 VECTOR_BACKEND = "unknown"
 
 # ── 경로 설정 ─────────────────────────────────────────────
@@ -256,7 +256,8 @@ def check_refund_policy(order_id: str) -> dict:
 
 # ── FAQ 검색기 (ChromaDB 우선, 안 되면 메모리 저장소) ──────
 def get_retriever(persist_dir: Path = CHROMA_DIR):
-    """기존 호환용: FAQ 벡터 저장소를 만들고 상위 3건을 찾는 검색기(retriever)를 돌려줍니다."""
+    """기존 호환용: FAQ 벡터 저장소를 만들고 상위 3건을 찾는 검색기(retriever)를 돌려줍니다.
+    현재 미사용: 그래프는 문의 유형별 필터가 되는 search_faq를 씁니다. 외부에서 쓸 수 있어 남겨 둡니다."""
     return get_faq_store(persist_dir).as_retriever(search_kwargs={"k": 3})  # 상위 3건 검색
 
 
@@ -449,6 +450,8 @@ def build_cs_graph():
                 # (추가) FAQ에 없는 기간·숫자(예: '2~7일')를 지어내지 않도록 하는 규칙
                 "- 기간·금액·횟수 등 숫자는 FAQ와 주문정보에 있는 값만 쓰세요.\n"
                 # 승인이 필요 없는 건(예: ELIGIBLE)에서 LLM이 승인 이야기를 지어내지 않도록 추가한 규칙
+                # 참고: 지금은 승인결과가 없으면 그 줄 자체를 빼므로 '해당 없음'이 나오는 경우는 없음.
+                # '승인결과 줄이 없으면'으로 바꿔 보니 상담원 연결 약속·판정 코드 노출이 늘어 원래 문구를 유지함
                 "- 승인결과가 '해당 없음'이면 승인이나 담당자 검토에 대해 언급하지 마세요.\n"
                 # 정보에 없는 후속 절차(예: '담당자가 처리할 예정')를 만들어내지 않도록 추가한 규칙
                 "- 제공된 정보에 없는 후속 절차(담당자 처리 예정 등)를 지어내지 마세요.\n"
