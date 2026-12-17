@@ -32,7 +32,7 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | | FAQ 기반 RAG 검색 | `retrieve_faq` + `search_faq`: 임베딩 유사도 검색, 상위 3건 |
 | | 가상 주문 정보 조회 | Tool `get_order` → SQLite `cs_orders.db` |
 | | 환불 정책 안내 | Tool `check_refund_policy` → 규칙 코드 `judge_refund` |
-| | 담당자 승인 요청 및 처리 | `interrupt()`로 일시 정지 → 승인·반려 버튼 → `Command(resume)`로 재개 |
+| | 담당자 승인 요청 및 처리 | `interrupt()`로 일시 정지 → 승인·반려 버튼 → `Command(resume)`로 재개. 담당자 화면에 승인 요청 사유·문의 유형·판정 코드 표시(`build_approval_request`) |
 | | 상담 결과 표시 | Streamlit 답변 영역 |
 | 개발 범위 | FAQ 20개 / 가상 주문 10건 / 문의 유형 4가지 | `test_data_counts`로 개수 확인 |
 | | 실제 환불·결제 제외 | 안내·판정·승인까지만 구현 ([한계와 범위 밖](#한계와-범위-밖) 참고) |
@@ -41,12 +41,13 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | | Tool 1개 이상 | `@tool` 2개: `get_order`, `check_refund_policy` |
 | | 입력·결과 UI | Streamlit (`app.py`) |
 | | 진행 과정·도구 호출 내역 표시 | 화면의 "실행 로그" (Tool 호출 `[tool] get_order(order_id=ORD-1002) -> found=True`, 분기 판단 `[route] needs_approval=False -> retrieve_faq`, `[route] intent=delivery_inquiry -> retrieve_faq` 등) |
-| | 정상·예외 테스트 5건 이상 | 40건 ([테스트](#테스트) 참고) |
+| | 정상·예외 테스트 5건 이상 | 46건 ([테스트](#테스트) 참고) |
 | | GitHub 소스·사용 설명서 | 이 저장소와 README |
 | 산출물 | 실행 프로그램 / 소스 / README / 시연 자료 | `app.py` / `agent_core.py` 등 / 이 문서 / [docs/demo.md](docs/demo.md) |
 | 학습 목표 | 조건 분기 / RAG / Human-in-the-Loop | 조건 분기 3곳(문의 유형, 주문 조회 후 환불·배송, 승인 필요 여부) / FAQ 검색 / `interrupt()` 승인 |
 
 - Tool은 LLM이 직접 고르는 방식이 아니라, 그래프의 정해진 단계(`lookup_order`, `evaluate_refund_policy`)에서 호출합니다. 환불 판정처럼 결과가 항상 같아야 하는 일을 LLM의 선택에 맡기지 않으려고 이렇게 설계했습니다. 배송 문의도 `lookup_order`에서 주문을 조회해 배송 상태를 답변에 반영합니다.
+- `get_order`와 `check_refund_policy`는 각각 따로 호출해도 동작하는 Tool로 설계했습니다. 그래서 `check_refund_policy`가 주문을 DB에서 한 번 더 조회합니다(가상 주문 10건이라 비용은 작음).
 
 ## 추가 개선 사항 (필수 요구 사항 외)
 
@@ -58,15 +59,21 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 6. **입력 검사와 오류 안내**: 빈 입력을 막고 문의를 200자로 제한합니다. 예시 문의(20~30자)보다 넉넉하면서 한 번에 한 문의만 받도록 정한 값입니다. OpenAI 오류는 원문 대신 종류별 한국어 안내로 보여 줍니다([입력 검사와 오류 안내](#입력-검사와-오류-안내) 참고).
 7. **안전한 기본값**: 예상 밖의 승인 값은 반려로 처리하고, SQL 인젝션 형태의 입력이 무해한지 테스트로 확인합니다.
 8. **실행 환경 대응**: ChromaDB를 불러올 수 없으면 메모리 벡터 저장소로 자동 전환하고, 실행 로그에 사용 중인 저장소와 검색 분류를 표시합니다.
-9. **테스트 확대**: 요구 기준(5건 이상)보다 많은 40건을 작성했습니다(단위 29 + 통합 11, 2026-12-17 기준).
+9. **테스트 확대**: 요구 기준(5건 이상)보다 많은 46건을 작성했습니다(단위 34 + 통합 12, 2026-12-17 기준).
 10. **문서화**: 아키텍처 다이어그램, 시연 문서, 오류 안내표, 한계, 라이선스·출처를 정리했습니다.
 11. **배송 문의 주문 정보 조회**: 요구 사항 처리 과정(배송 문의 → 주문 정보 조회 → 답변 생성)에 맞춰, 주문번호가 있는 배송 문의는 주문을 조회해 배송 상태를 답변에 반영합니다. 주문번호가 없거나 없는 주문이면 주문번호 요청·확인 문장을 코드로 고정해 답변 맨 앞에 붙입니다. 환불 판정·승인 단계는 거치지 않습니다(2일차).
+12. **코드 리뷰 보완**(2일차)
+    - 승인 요청 사유를 상담원 연결 / 주문 없음 / 환불 정책 예외로 나눠 담당자 화면에 표시합니다(`build_approval_request`).
+    - 없는 주문을 승인하면 "담당자 승인으로 주문 확인 요청이 접수되었습니다."로 안내합니다(`NOT_FOUND_APPROVED_NOTICE`). 이때는 LLM 보충 설명을 붙이지 않아, "다시 문의해 달라"처럼 앞 문장과 어긋나는 문장이 나오지 않습니다(`should_skip_supplement`).
+    - ChromaDB 생성·조회에 실패해도 메모리 저장소로 자동 전환합니다(로그 `backend=memory(chroma 실패)`).
+    - FAQ 내용의 해시를 저장해, FAQ 개수나 내용이 바뀌면 자동으로 재색인합니다(`faq_fingerprint`).
+    - `requirements.txt`에 직접 import하는 `langchain-core`, `openai`, `pydantic`을 추가했습니다.
 
 ## 진행 현황
 
 - 1일차(2026-12-16): 필수 기능 전체 구현, 테스트 35건 통과(단위 25 + 통합 10)
 - 2일차(2026-12-17): 배송 문의 주문 정보 조회와 주문번호 요청 추가, 테스트 40건 통과(단위 29 + 통합 11)
-  - 진행 중: 코드 리뷰 보류 항목 보완
+  - 코드 리뷰 보류 항목 보완, 테스트 46건 통과(단위 34 + 통합 12, 33.32s)
 - 일차별 상세 내역, 버전별 변경 이력, 문제 해결 기록: [docs/dev-log.md](docs/dev-log.md)
 
 ## 처리 흐름
@@ -172,7 +179,7 @@ LLM에게 판정·승인 결과를 문장으로 쓰게 했더니, 승인이 필�
 | FAQ 검색 | 코드 (`search_faq`) | 문의 유형(intent)과 같은 분류의 FAQ 안에서만 상위 3건 검색, 결과가 없으면 전체 검색 |
 
 - 프롬프트에는 값이 있는 항목만 넣습니다(예: 승인 단계를 거치지 않았으면 `승인결과` 줄 자체를 뺌).
-- 실행 로그에서 확인: `[retrieve_faq] 3건 검색 (backend=memory, cat=refund_request): ...`, `[generate_response] 확정 안내 + 보충 설명 (보충=있음)`
+- 실행 로그에서 확인: `[retrieve_faq] 3건 검색 (backend=chroma, cat=refund_request): ...`, `[generate_response] 확정 안내 + 보충 설명 (보충=있음)`
 
 ## 설치 및 실행 (Python 3.10 이상)
 
@@ -206,16 +213,17 @@ python -m streamlit run app.py
 
 ### ChromaDB를 불러올 수 없는 경우
 
-실행 환경에 따라 chromadb가 사용하는 확장 모듈(DLL)을 불러오지 못해 import가 실패할 수 있습니다.
+실행 환경에 따라 chromadb가 사용하는 확장 모듈(DLL)을 불러오지 못해 import가 실패할 수 있습니다. 저장소 생성·조회 중 오류가 나는 경우도 같습니다.
 
 이때는 LangChain `InMemoryVectorStore`로 **자동 전환**되며, 검색 방식(OpenAI 임베딩 + 코사인 유사도, 상위 3건)은 같습니다.
-- 사용 중인 저장소는 실행 로그의 `[retrieve_faq] ... (backend=chroma 또는 memory)`에서 확인할 수 있습니다.
+- 사용 중인 저장소는 실행 로그의 `[retrieve_faq] ... (backend=chroma 또는 memory)`에서 확인할 수 있습니다. 생성·조회 실패로 전환된 경우에는 `memory(chroma 실패)`로 표시됩니다.
+- OpenAI 오류(키·사용 한도)는 저장소를 바꿔도 같은 오류가 나므로 전환하지 않고 화면의 오류 안내로 보여 줍니다.
 - 메모리 저장소는 디스크에 저장하지 않으므로 실행할 때마다 FAQ 20개를 다시 임베딩합니다(소액 비용).
 
 ### LangGraph 버전 고정 이유
 
 `langgraph-sdk` 0.4.16부터 새로 쓰는 JSON 확장 모듈을 일부 Windows 환경에서 불러오지 못해, 기존 JSON 모듈을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
-- 확인 환경(2026-12-17): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 40건 통과(통합 11건 포함)
+- 확인 환경(2026-12-17): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 46건 통과(통합 12건 포함)
 
 ## 샘플 문의 (시연 순서)
 
@@ -240,14 +248,14 @@ python -m streamlit run app.py
 
 ## 테스트
 
-`tests/test_cs_agent.py` 총 40건 (2026-12-17 Windows 11 PC에서 40건 통과, 32.87s)
+`tests/test_cs_agent.py` 총 46건 (2026-12-17 Windows 11 PC에서 46건 통과, 33.32s)
 
 | 구분 | 건수 | 내용 | API 키 |
 |---|---|---|---|
-| 단위 | 29 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9건(판정 코드 5종: ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6건(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4건(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단), 주문번호 선택 1건(대문자 변환·형식 검사·숫자 5자리 거부), 답변 정보 조립 4건(배송 문의의 주문정보 표시, 주문번호 없는 배송 문의와 상담원 연결 문의의 주문정보 줄 제외, 환불 문의의 주문정보·판정 표시), 분기 판단 1건(문의 유형별·주문 조회 후 다음 단계), 배송 문의 확정 안내 1건(주문번호 없음·없는 주문·주문 있음·계정 문의) | 불필요 |
-| 통합 | 11 | 배송 문의(주문 조회, 승인 없음), 주문번호 없는 배송 문의(주문번호 요청), 계정 문의, 환불 가능(승인 없이 완료, Tool·분기 로그 기록), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED), 환불 예외 승인(APPROVED), 없는 주문(NOT_FOUND 승인 대기), 예상 밖 재개 값(반려 처리) | 필요 |
+| 단위 | 34 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9건(판정 코드 5종: ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6건(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4건(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단), 주문번호 선택 1건(대문자 변환·형식 검사·숫자 5자리 거부), 답변 정보 조립 4건(배송 문의의 주문정보 표시, 주문번호 없는 배송 문의와 상담원 연결 문의의 주문정보 줄 제외, 환불 문의의 주문정보·판정 표시), 분기 판단 1건(문의 유형별·주문 조회 후 다음 단계), 배송 문의 확정 안내 1건(주문번호 없음·없는 주문·주문 있음·계정 문의), 리뷰 보완 5건(FAQ 정책 문장 유지, FAQ 내용 해시, 승인 요청 사유, 없는 주문 승인·반려 문장, 없는 주문 승인 시 보충 생략 판단) | 불필요 |
+| 통합 | 12 | 배송 문의(주문 조회, 승인 없음), 주문번호 없는 배송 문의(주문번호 요청), 계정 문의, 환불 가능(승인 없이 완료, Tool·분기 로그 기록), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED), 환불 예외 승인(APPROVED), 없는 주문(NOT_FOUND 승인 대기), 없는 주문 승인(보충 설명 없이 확정 안내만), 예상 밖 재개 값(반려 처리) | 필요 |
 
-### 통합 테스트 시나리오 11건
+### 통합 테스트 시나리오 12건
 
 | 테스트 | 입력 | 확인하는 것 |
 |---|---|---|
@@ -260,7 +268,8 @@ python -m streamlit run app.py
 | `test_hitl_escalation_approved` | `상담원 연결해 주세요.` | `interrupt()`로 멈춤 → `APPROVED`로 재개 → 승인 결과 저장 |
 | `test_hitl_refund_exception_rejected` | `ORD-1003 환불 가능할까요?` | `interrupt()`로 멈춤 → `REJECTED`로 재개 → 반려 결과 저장 |
 | `test_hitl_refund_exception_approved` | `ORD-1003 환불 가능할까요?` | 승인 대기 중 로그에 `[route] needs_approval=True -> human_approval` → `APPROVED`로 재개 → 답변 맨 앞에 판정 사유와 승인 결과 문장 |
-| `test_refund_not_found_needs_approval` | `ORD-9999 환불해 주세요.` | 판정 `NOT_FOUND`, `get_order` 결과 `found=False`, 승인 대기 |
+| `test_refund_not_found_needs_approval` | `ORD-9999 환불해 주세요.` | 판정 `NOT_FOUND`, `get_order` 결과 `found=False`, 승인 대기, 승인 요청 사유 "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다." |
+| `test_refund_not_found_approved_without_supplement` | `ORD-9999 환불해 주세요.` → 승인 | 최종 답변이 "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다. 담당자 승인으로 주문 확인 요청이 접수되었습니다."와 정확히 같음, 로그 `보충 생략` |
 | `test_hitl_unexpected_value_rejected` | `상담원 연결해 주세요.` | 승인·반려가 아닌 값(`MAYBE`)으로 재개하면 반려(`REJECTED`)로 처리 |
 
 답변 문장은 LLM이 생성해 매번 달라질 수 있으므로, 테스트는 답변 내용 대신 분류·판정·승인 결과와 답변이 비어 있지 않은지를 확인합니다.
@@ -318,7 +327,6 @@ python -m streamlit run app.py
   - 실서비스라면 SQLite·Postgres 같은 영구 저장 체크포인터와 승인 대기 목록 화면이 필요합니다.
 - **비용**: 요청마다 OpenAI를 호출합니다. 문의 길이는 200자로 제한하지만, 일일 호출 횟수 제한은 없습니다.
 - **FAQ 검색 한계**: 임베딩 유사도 검색이라 표현이 많이 다르면 관련 FAQ를 놓칠 수 있습니다. 예: "포장을 뜯었는데 환불되나요?"에서 FAQ-08(개봉 상품)이 상위 3건에 들지 않음. 주문번호가 있는 환불 문의는 판정 문장이 코드로 고정되어 있어 영향이 작습니다.
-- **ChromaDB 갱신**: FAQ 개수가 바뀔 때만 자동으로 재색인합니다. 내용만 바꾼 경우에는 `chroma_cs_faq/`를 삭제해야 합니다.
 - **데이터**: 주문 10건과 고객명은 시연용 가상 데이터입니다.
 
 ## 폴더 구조

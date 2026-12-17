@@ -14,6 +14,8 @@ from agent_core import (
     pick_order_id, build_context,  # (추가) 주문번호 선택·답변 정보 조립 단위 테스트용
     next_step_after_intent, next_step_after_lookup,  # (추가) 분기 판단 단위 테스트용
     build_fixed_notice, DELIVERY_ORDER_ID_NOTICE, DELIVERY_NOT_FOUND_NOTICE,  # (추가) 배송 문의 고정 안내 테스트용
+    faq_fingerprint, build_approval_request, NOT_FOUND_APPROVED_NOTICE,  # (추가) 리뷰 보완(재색인·승인 요청·없는 주문 승인) 테스트용
+    should_skip_supplement,  # (추가) 없는 주문 승인 시 보충 설명 생략 판단 테스트용
 )
 import openai  # (추가) 오류 종류별 안내 테스트에서 OpenAI 예외 종류를 흉내 내기 위해 사용
 
@@ -103,6 +105,61 @@ def test_clean_removes_promise_without_notice():
     faq = "결제 후 출고는 영업일 기준 1~3일 이내 진행됩니다."
     llm = f"주문하신 상품의 배송 상태를 확인해보겠습니다. {faq} 추가 문의가 있으시면 상담원에게 연결해 드리겠습니다."
     assert clean_supplement(llm, "", None) == faq
+
+
+def test_clean_keeps_faq_policy_sentence():
+    # (추가) FAQ-02 원문의 정책 문장('우선 확인합니다')은 약속 문장이 아니므로 지우지 않음
+    sent = "2영업일 이상 지연 시 우선 확인합니다."
+    assert clean_supplement(f"현재 배송지연 상태입니다. {sent}", "", None) == f"현재 배송지연 상태입니다. {sent}"
+
+
+# ───────────── (추가) 리뷰 보완 단위 테스트 (API 불필요) ─────────────
+def test_faq_fingerprint_changes_with_text():
+    # FAQ 문장이 한 글자만 바뀌어도 해시가 달라져야 재색인됨 (개수는 같아도)
+    base = faq_fingerprint()
+    assert base == faq_fingerprint(FAQS)  # 같은 내용이면 같은 값
+    changed = list(FAQS)
+    fid, cat, text = changed[0]
+    changed[0] = (fid, cat, text + " ")  # 공백 한 칸 추가
+    assert len(changed) == len(FAQS)
+    assert faq_fingerprint(changed) != base
+
+
+def test_build_approval_request_reasons():
+    # 담당자 화면의 승인 요청 사유가 경우별로 다르고, 문의 유형·판정 코드가 함께 담김
+    esc = build_approval_request({"intent": "human_escalation", "user_message": "상담원 연결해 주세요."})
+    assert esc["reason"] == "고객이 상담원 연결을 요청했습니다."
+    assert esc["intent"] == "human_escalation" and esc["refund_decision"] is None
+    nf = build_approval_request({"intent": "refund_request", "refund_decision": "NOT_FOUND"})
+    assert "주문 정보를 찾을 수 없어" in nf["reason"] and nf["refund_decision"] == "NOT_FOUND"
+    na = build_approval_request({"intent": "refund_request", "refund_decision": "NEED_APPROVAL"})
+    assert "환불 정책 예외" in na["reason"]
+
+
+def test_build_fixed_notice_not_found_approved():
+    # 없는 주문을 승인하면 전용 문장, 반려하면 기존 반려 문장
+    base = {"intent": "refund_request", "refund_decision": "NOT_FOUND",
+            "refund_reason": "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다."}
+    approved = build_fixed_notice({**base, "approval_decision": "APPROVED"})
+    assert approved.endswith(NOT_FOUND_APPROVED_NOTICE)
+    assert "담당자 승인이 완료되어" not in approved  # 일반 환불 승인 문장('담당자 승인이 완료되어 요청이 접수되었습니다.')이 아님
+    rejected = build_fixed_notice({**base, "approval_decision": "REJECTED"})
+    assert rejected.endswith("담당자 검토 결과 요청하신 처리는 어렵습니다.")
+    # 일반 환불 예외(NEED_APPROVAL) 승인은 기존 문장 그대로
+    normal = build_fixed_notice({"intent": "refund_request", "refund_decision": "NEED_APPROVAL",
+                                 "refund_reason": "개봉된 상품입니다.", "approval_decision": "APPROVED"})
+    assert normal.endswith("담당자 승인이 완료되어 요청이 접수되었습니다.")
+
+
+def test_should_skip_supplement():
+    # (추가) 없는 주문을 승인한 경우에만 보충 설명 생략
+    assert should_skip_supplement({"refund_decision": "NOT_FOUND", "approval_decision": "APPROVED"}) is True
+    # 없는 주문 반려: "다시 문의" 보충과 어긋나지 않으므로 보충 유지
+    assert should_skip_supplement({"refund_decision": "NOT_FOUND", "approval_decision": "REJECTED"}) is False
+    # 정책 예외 승인: 기존처럼 보충 유지
+    assert should_skip_supplement({"refund_decision": "NEED_APPROVAL", "approval_decision": "APPROVED"}) is False
+    # 승인 단계 없음(승인 대기 전·승인 불필요): 보충 유지
+    assert should_skip_supplement({"refund_decision": "NOT_FOUND"}) is False
 
 
 # ───────────── (추가) 입력 검사·오류 안내 단위 테스트 (API 불필요) ─────────────
@@ -299,6 +356,20 @@ def test_refund_not_found_needs_approval(graph):
     assert out["refund_decision"] == "NOT_FOUND"
     assert "__interrupt__" in out
     assert "[tool] get_order(order_id=ORD-9999) -> found=False" in out["trace_logs"]
+    # (추가) 담당자 화면에 경우별 사유와 판정 코드가 전달됨
+    payload = out["__interrupt__"][0].value
+    assert payload["refund_decision"] == "NOT_FOUND"
+    assert "주문 정보를 찾을 수 없어" in payload["reason"]
+
+
+def test_refund_not_found_approved_without_supplement(graph):
+    # (추가) 없는 주문을 승인하면 LLM 보충 없이 확정 안내 두 문장만 답변
+    tid, out = start_cs_graph(graph, "ORD-9999 환불해 주세요.")
+    assert "__interrupt__" in out
+    done = resume_cs_graph(graph, tid, "APPROVED")
+    expected = f"주문 정보를 찾을 수 없어 담당자 확인이 필요합니다. {NOT_FOUND_APPROVED_NOTICE}"
+    assert done["final_response"] == expected  # 문장이 정확히 같아야 함 (보충 설명이 붙지 않음)
+    assert "[generate_response] 확정 안내만 (보충 생략: 없는 주문 승인)" in done["trace_logs"]
 
 
 def test_hitl_unexpected_value_rejected(graph):

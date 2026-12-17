@@ -3,6 +3,7 @@ cs_agent 핵심 로직
 - LangGraph 조건 분기 + ChromaDB FAQ RAG + SQLite 주문 조회 + interrupt() 기반 승인(HITL)
 - 실제 결제/환불 실행은 하지 않고, 안내와 판정까지만 처리합니다.
 """
+import hashlib  # (추가) FAQ 내용이 바뀌었는지 비교하는 해시값 계산용
 import os
 import re
 import sqlite3
@@ -268,6 +269,33 @@ APPROVAL_NOTICE = {
 DELIVERY_ORDER_ID_NOTICE = "배송 상태를 확인하려면 주문번호(예: ORD-1007)를 알려 주세요."            # 주문번호 없음
 DELIVERY_NOT_FOUND_NOTICE = "주문 정보를 찾을 수 없습니다. 주문번호를 다시 확인해 주세요."          # 없는 주문
 
+# (추가) 없는 주문(NOT_FOUND)을 담당자가 승인했을 때의 전용 문장
+# 일반 환불 승인 문장('요청이 접수되었습니다')을 쓰면 없는 주문의 환불이 접수된 것처럼 읽히기 때문
+NOT_FOUND_APPROVED_NOTICE = "담당자 승인으로 주문 확인 요청이 접수되었습니다."
+
+
+# (추가) 담당자 화면에 보여 줄 승인 요청 정보 (LLM 없이 동작하는 순수 함수 → 단위 테스트 가능)
+def build_approval_request(state: dict[str, Any]) -> dict[str, Any]:
+    """승인이 필요한 사유를 경우별로 나누고, 문의 유형과 판정 코드를 함께 담습니다."""
+    intent = state.get("intent")
+    decision = state.get("refund_decision")
+    if intent == "human_escalation":      # 상담원 연결 문의
+        reason = "고객이 상담원 연결을 요청했습니다."
+    elif decision == "NOT_FOUND":          # 주문번호는 있지만 주문이 없음
+        reason = "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다."
+    elif decision == "NEED_APPROVAL":      # 7일 초과 또는 개봉 상품
+        reason = "환불 정책 예외(수령 후 7일 초과 또는 개봉)라 담당자 승인이 필요합니다."
+    else:                                  # 예상 밖 경우 (지금 흐름에서는 나오지 않음)
+        reason = "담당자 확인이 필요한 문의입니다."
+    return {
+        "reason": reason,
+        "intent": intent,                  # 문의 유형
+        "refund_decision": decision,       # 환불 판정 코드 (상담원 연결이면 None)
+        "user_message": state.get("user_message"),
+        "order_info": state.get("order_info"),
+        "refund_reason": state.get("refund_reason"),
+    }
+
 
 def split_sentences(text: str) -> list[str]:
     """문장 끝(. ! ? 와 줄바꿈) 기준으로 나눕니다. 앞뒤 공백·따옴표는 제거합니다."""
@@ -336,10 +364,24 @@ def build_fixed_notice(state: dict[str, Any]) -> str:
     decision = state.get("approval_decision")
     if decision:  # 담당자 승인/반려를 거친 경우
         notice = APPROVAL_NOTICE.get((state.get("intent"), decision))
+        # (추가) 없는 주문을 승인한 경우는 전용 문장 (반려는 기존 반려 문장 그대로)
+        if decision == "APPROVED" and state.get("refund_decision") == "NOT_FOUND":
+            notice = NOT_FOUND_APPROVED_NOTICE
         if notice is None:  # 예상 밖 조합이면 의도와 무관한 기본 문장 사용
             notice = "담당자 승인이 완료되었습니다." if decision == "APPROVED" else "담당자 검토 결과 처리가 어렵습니다."
         parts.append(notice)
     return " ".join(parts)
+
+
+def should_skip_supplement(state: dict[str, Any]) -> bool:
+    """
+    (추가) LLM 보충 설명을 붙이지 않고 확정 안내만 답할지 정합니다. (LLM 없이 동작하는 순수 함수)
+    - 없는 주문(NOT_FOUND)을 담당자가 승인한 경우에만 True
+      → "접수되었습니다" 뒤에 LLM이 "확인 후 다시 문의해 달라"를 붙여 앞뒤가 어긋나는 문제를 막음
+    - 반려(REJECTED)는 "다시 문의" 안내와 어긋나지 않으므로 기존처럼 보충 설명을 붙임
+    """
+    # 판정 코드가 '주문 없음'이고, 승인 결과가 '승인'일 때만 보충 생략
+    return state.get("refund_decision") == "NOT_FOUND" and state.get("approval_decision") == "APPROVED"
 
 
 # ── Agent가 호출하는 Tool 2개 ───────────────────────────────
@@ -381,34 +423,58 @@ def search_faq(store, query: str, intent: str | None, k: int = 3) -> list[Docume
     return docs
 
 
+# (추가) FAQ 내용 전체의 해시값 (LLM 없이 동작하는 순수 함수 → 단위 테스트 가능)
+def faq_fingerprint(faqs: list[tuple[str, str, str]] | None = None) -> str:
+    """FAQ의 id·분류·문장을 모두 이어 붙여 해시를 만듭니다. 문장이 한 글자만 바뀌어도 값이 달라집니다.
+    개수만 비교하면 FAQ 문장을 고쳐도 예전 임베딩이 남기 때문에, 이 값을 함께 비교해 재색인합니다."""
+    rows = FAQS if faqs is None else faqs  # 인자가 없으면 현재 FAQ 20개 사용
+    raw = "\n".join(f"{fid}|{cat}|{text}" for fid, cat, text in rows)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]  # 앞 16자리만 사용 (비교용으로 충분)
+
+
 def get_faq_store(persist_dir: Path = CHROMA_DIR):
-    """FAQ를 벡터화해 저장하고, 저장된 개수가 FAQS와 다르면 자동으로 다시 만듭니다.
+    """FAQ를 벡터화해 저장하고, 저장된 개수나 FAQ 내용(해시)이 FAQS와 다르면 자동으로 다시 만듭니다.
+    (수정) ChromaDB 생성·재색인 중 오류가 나면 메모리 저장소로 전환합니다 (OpenAI 오류는 그대로 올려 보냄).
     ChromaDB를 쓸 수 없는 환경이면 InMemoryVectorStore(메모리 저장, 실행마다 새로 임베딩)를 씁니다.
     반환값: 벡터 저장소 객체 (search_faq에서 분류 필터 검색에 사용)"""
     global VECTOR_BACKEND  # 어떤 저장소를 썼는지 실행 로그에 남기기 위해 전역 변수 갱신
     embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
+    faq_hash = faq_fingerprint()  # (추가) 현재 FAQ 내용의 해시값
     docs = [
-        Document(page_content=text, metadata={"faq_id": fid, "cat": cat})
+        # (수정) 메타데이터에 faq_hash를 함께 저장 → 다음 실행 때 FAQ 내용이 바뀌었는지 비교
+        Document(page_content=text, metadata={"faq_id": fid, "cat": cat, "faq_hash": faq_hash})
         for fid, cat, text in FAQS
     ]
 
     # 1) ChromaDB를 불러올 수 있으면 기존 방식 그대로 사용
     if CHROMA_AVAILABLE:
-        vs = Chroma(
-            collection_name="cs_faq",
-            embedding_function=embeddings,
-            persist_directory=str(persist_dir),
-        )
-        if len(vs.get()["ids"]) != len(docs):  # 비었거나 개수가 다르면 재색인
-            vs.delete_collection()
-            vs = Chroma.from_documents(
-                documents=docs,
-                embedding=embeddings,
+        # (추가) 생성·조회·재색인 중 오류가 나도 앱이 멈추지 않도록 예외 처리 → 실패하면 메모리 저장소로 전환
+        try:
+            vs = Chroma(
                 collection_name="cs_faq",
+                embedding_function=embeddings,
                 persist_directory=str(persist_dir),
             )
-        VECTOR_BACKEND = "chroma"
-        return vs  # 저장소 객체 반환 (검색은 search_faq / get_retriever에서)
+            stored = vs.get(include=["metadatas"])  # 저장된 문서 id와 메타데이터
+            stored_hashes = {(m or {}).get("faq_hash") for m in stored["metadatas"]}
+            # (수정) 비었거나 개수가 다르거나, FAQ 문장이 바뀌어 해시가 다르면 재색인
+            if len(stored["ids"]) != len(docs) or stored_hashes != {faq_hash}:
+                vs.delete_collection()
+                vs = Chroma.from_documents(
+                    documents=docs,
+                    embedding=embeddings,
+                    collection_name="cs_faq",
+                    persist_directory=str(persist_dir),
+                )
+            VECTOR_BACKEND = "chroma"
+            return vs  # 저장소 객체 반환 (검색은 search_faq / get_retriever에서)
+        except openai.OpenAIError:
+            # OpenAI 오류(키·한도·연결)는 메모리 저장소로 바꿔도 같은 오류가 나므로 그대로 올려 보냄 → 화면에서 종류별 안내
+            raise
+        except Exception as e:  # Chroma 저장소 파일 손상, 버전 차이 등
+            print(f"[get_faq_store] ChromaDB 사용 실패 → 메모리 저장소로 전환: {type(e).__name__}")
+            VECTOR_BACKEND = "memory(chroma 실패)"  # 실행 로그에서 전환 사실을 알 수 있게 표시
+            return InMemoryVectorStore.from_documents(documents=docs, embedding=embeddings)
 
     # 2) ChromaDB를 못 쓰면 메모리 벡터 저장소 사용 (같은 임베딩, 코사인 유사도 검색)
     vs = InMemoryVectorStore.from_documents(documents=docs, embedding=embeddings)
@@ -493,12 +559,8 @@ def build_cs_graph():
     def human_approval(state: CSState) -> dict:
         logs = list(state.get("trace_logs", []))
         logs.append("[human_approval] 승인 대기 중 (interrupt)")
-        decision = interrupt({
-            "reason": "상담원 연결 또는 환불 정책 예외 승인",
-            "user_message": state["user_message"],
-            "order_info": state.get("order_info"),
-            "refund_reason": state.get("refund_reason"),
-        })
+        # (수정) 고정 사유 대신 경우별 사유·문의 유형·판정 코드를 담당자 화면에 보여 줌
+        decision = interrupt(build_approval_request(state))
         dec = str(decision).strip().upper()
         if dec not in {"APPROVED", "REJECTED"}:
             dec = "REJECTED"  # 예상 밖의 값은 안전하게 반려 처리
@@ -528,6 +590,10 @@ def build_cs_graph():
 
         # ── 확정 안내 문장 (코드로 고정, LLM이 바꾸지 못함) ──
         notice = build_fixed_notice(state)
+        # (추가) 없는 주문 승인 건은 LLM을 부르지 않고 확정 안내만으로 답변 (앞뒤가 어긋나는 보충 설명 방지, API 호출 1회 절약)
+        if notice and should_skip_supplement(state):
+            logs.append("[generate_response] 확정 안내만 (보충 생략: 없는 주문 승인)")
+            return {"final_response": notice, "trace_logs": logs}
         if notice:
             # 판정·승인 결과가 있으면: 확정 안내는 코드가 답변 맨 앞에 붙이고, LLM은 보충 설명만 작성
             mode = (

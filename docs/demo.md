@@ -91,61 +91,78 @@ python -m streamlit run app.py
   - 답변: "주문 정보를 찾을 수 없습니다. 주문번호를 다시 확인해 주세요." + FAQ 보충
 - 설명할 말: 주문 정보를 쓸 수 없을 때 LLM이 배송 상태를 지어내지 않도록, 요청·확인 문장은 코드로 고정했습니다. 환불 문의의 주문번호 요청과 같은 방식입니다.
 
+### 8. 없는 주문의 환불 문의 → 승인 (2026-12-17 실행 1회)
+
+- 입력: `ORD-9999 환불해 주세요.`
+- 승인 대기 화면의 사유: "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다."
+- [승인] 클릭 후 답변: "주문 정보를 찾을 수 없어 담당자 확인이 필요합니다. 담당자 승인으로 주문 확인 요청이 접수되었습니다." (LLM 보충 설명 없음)
+  - 로그: `[generate_response] 확정 안내만 (보충 생략: 없는 주문 승인)`
+- 설명할 말: 승인 요청 사유는 상담원 연결 / 주문 없음 / 환불 정책 예외로 나눠 담당자에게 보여 줍니다. 없는 주문은 환불 접수가 아니라 주문 확인 요청 접수로 안내합니다.
+- 설명할 말(추가): 보충 설명이 "다시 문의해 달라"고 해서 "접수되었습니다"와 어긋나는 문제가 있어, 이 경우에는 LLM을 부르지 않습니다.
+
 ## 테스트 실행 결과
 
 ```
 python -m pytest -v
 ```
-- 측정: 2026-12-17, Windows 11, Python 3.12.10, `tests/test_cs_agent.py` 전체(단위 29 + 통합 11)
-- 결과: **40 passed (32.87s)**
+- 측정: 2026-12-17, Windows 11, Python 3.12.10, `tests/test_cs_agent.py` 전체(단위 34 + 통합 12)
+- 결과: **46 passed (33.32s)**
+- 이전 기록: 2026-12-17 44 passed (31.92s, 단위 33 + 통합 11)
+- 이전 기록: 2026-12-17 40 passed (32.87s, 단위 29 + 통합 11)
 - 이전 기록: 2026-12-16 35 passed (33.90s, 단위 25 + 통합 10)
 - 통합 테스트는 실제 OpenAI를 호출하므로 실행 시간이 매번 조금씩 다릅니다.
 
 ```text
-collected 40 items
+collected 46 items
 
 tests/test_cs_agent.py::test_data_counts PASSED                          [  2%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1002-ELIGIBLE] PASSED      [  5%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1009-ELIGIBLE] PASSED      [  7%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1003-NEED_APPROVAL] PASSED [ 10%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1008-NEED_APPROVAL] PASSED [ 12%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1004-NEED_APPROVAL] PASSED [ 15%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1005-CANCEL_NOW] PASSED    [ 17%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1001-RETURN_AFTER_DELIVERY] PASSED [ 20%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1007-RETURN_AFTER_DELIVERY] PASSED [ 22%]
-tests/test_cs_agent.py::test_refund_rules[ORD-1010-ALREADY_CANCELED] PASSED [ 25%]
-tests/test_cs_agent.py::test_unknown_order PASSED                        [ 27%]
-tests/test_cs_agent.py::test_sql_injection_is_harmless PASSED            [ 30%]
-tests/test_cs_agent.py::test_clean_removes_restated_outcome PASSED       [ 32%]
-tests/test_cs_agent.py::test_clean_keeps_escalation_faq_after_approval PASSED [ 35%]
-tests/test_cs_agent.py::test_clean_removes_connect_promise_before_approval PASSED [ 37%]
-tests/test_cs_agent.py::test_clean_keeps_faq_info_after_rejection PASSED [ 40%]
-tests/test_cs_agent.py::test_clean_drops_none_marker PASSED              [ 42%]
-tests/test_cs_agent.py::test_clean_removes_promise_without_notice PASSED [ 45%]
-tests/test_cs_agent.py::test_validate_message PASSED                     [ 47%]
-tests/test_cs_agent.py::test_describe_error_by_type PASSED               [ 50%]
-tests/test_cs_agent.py::test_describe_error_hides_raw_message PASSED     [ 52%]
-tests/test_cs_agent.py::test_start_rejects_empty_message PASSED          [ 55%]
-tests/test_cs_agent.py::test_pick_order_id PASSED                        [ 57%]
-tests/test_cs_agent.py::test_build_context_shows_order_for_delivery PASSED [ 60%]
-tests/test_cs_agent.py::test_build_context_skips_order_line_without_order_id PASSED [ 62%]
-tests/test_cs_agent.py::test_build_context_skips_order_line_for_escalation PASSED [ 65%]
-tests/test_cs_agent.py::test_next_step_routing PASSED                    [ 67%]
-tests/test_cs_agent.py::test_build_fixed_notice_for_delivery PASSED      [ 70%]
-tests/test_cs_agent.py::test_build_context_shows_order_for_refund PASSED [ 72%]
-tests/test_cs_agent.py::test_delivery PASSED                             [ 75%]
-tests/test_cs_agent.py::test_delivery_without_order_id PASSED            [ 77%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1002-ELIGIBLE] PASSED      [  4%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1009-ELIGIBLE] PASSED      [  6%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1003-NEED_APPROVAL] PASSED [  8%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1008-NEED_APPROVAL] PASSED [ 10%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1004-NEED_APPROVAL] PASSED [ 13%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1005-CANCEL_NOW] PASSED    [ 15%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1001-RETURN_AFTER_DELIVERY] PASSED [ 17%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1007-RETURN_AFTER_DELIVERY] PASSED [ 19%]
+tests/test_cs_agent.py::test_refund_rules[ORD-1010-ALREADY_CANCELED] PASSED [ 21%]
+tests/test_cs_agent.py::test_unknown_order PASSED                        [ 23%]
+tests/test_cs_agent.py::test_sql_injection_is_harmless PASSED            [ 26%]
+tests/test_cs_agent.py::test_clean_removes_restated_outcome PASSED       [ 28%]
+tests/test_cs_agent.py::test_clean_keeps_escalation_faq_after_approval PASSED [ 30%]
+tests/test_cs_agent.py::test_clean_removes_connect_promise_before_approval PASSED [ 32%]
+tests/test_cs_agent.py::test_clean_keeps_faq_info_after_rejection PASSED [ 34%]
+tests/test_cs_agent.py::test_clean_drops_none_marker PASSED              [ 36%]
+tests/test_cs_agent.py::test_clean_removes_promise_without_notice PASSED [ 39%]
+tests/test_cs_agent.py::test_clean_keeps_faq_policy_sentence PASSED      [ 41%]
+tests/test_cs_agent.py::test_faq_fingerprint_changes_with_text PASSED    [ 43%]
+tests/test_cs_agent.py::test_build_approval_request_reasons PASSED       [ 45%]
+tests/test_cs_agent.py::test_build_fixed_notice_not_found_approved PASSED [ 47%]
+tests/test_cs_agent.py::test_should_skip_supplement PASSED               [ 50%]
+tests/test_cs_agent.py::test_validate_message PASSED                     [ 52%]
+tests/test_cs_agent.py::test_describe_error_by_type PASSED               [ 54%]
+tests/test_cs_agent.py::test_describe_error_hides_raw_message PASSED     [ 56%]
+tests/test_cs_agent.py::test_start_rejects_empty_message PASSED          [ 58%]
+tests/test_cs_agent.py::test_pick_order_id PASSED                        [ 60%]
+tests/test_cs_agent.py::test_build_context_shows_order_for_delivery PASSED [ 63%]
+tests/test_cs_agent.py::test_build_context_skips_order_line_without_order_id PASSED [ 65%]
+tests/test_cs_agent.py::test_build_context_skips_order_line_for_escalation PASSED [ 67%]
+tests/test_cs_agent.py::test_next_step_routing PASSED                    [ 69%]
+tests/test_cs_agent.py::test_build_fixed_notice_for_delivery PASSED      [ 71%]
+tests/test_cs_agent.py::test_build_context_shows_order_for_refund PASSED [ 73%]
+tests/test_cs_agent.py::test_delivery PASSED                             [ 76%]
+tests/test_cs_agent.py::test_delivery_without_order_id PASSED            [ 78%]
 tests/test_cs_agent.py::test_account_faq PASSED                          [ 80%]
 tests/test_cs_agent.py::test_refund_eligible_no_interrupt PASSED         [ 82%]
-tests/test_cs_agent.py::test_already_canceled_no_interrupt PASSED        [ 85%]
-tests/test_cs_agent.py::test_refund_without_order_id PASSED              [ 87%]
-tests/test_cs_agent.py::test_hitl_escalation_approved PASSED             [ 90%]
-tests/test_cs_agent.py::test_hitl_refund_exception_rejected PASSED       [ 92%]
-tests/test_cs_agent.py::test_hitl_refund_exception_approved PASSED       [ 95%]
-tests/test_cs_agent.py::test_refund_not_found_needs_approval PASSED      [ 97%]
+tests/test_cs_agent.py::test_already_canceled_no_interrupt PASSED        [ 84%]
+tests/test_cs_agent.py::test_refund_without_order_id PASSED              [ 86%]
+tests/test_cs_agent.py::test_hitl_escalation_approved PASSED             [ 89%]
+tests/test_cs_agent.py::test_hitl_refund_exception_rejected PASSED       [ 91%]
+tests/test_cs_agent.py::test_hitl_refund_exception_approved PASSED       [ 93%]
+tests/test_cs_agent.py::test_refund_not_found_needs_approval PASSED      [ 95%]
+tests/test_cs_agent.py::test_refund_not_found_approved_without_supplement PASSED [ 97%]
 tests/test_cs_agent.py::test_hitl_unexpected_value_rejected PASSED       [100%]
 
-============================= 40 passed in 32.87s =============================
+============================= 46 passed in 33.32s =============================
 ```
 
 ## 시연 시 주의
