@@ -12,6 +12,8 @@ from agent_core import (
     clean_supplement,  # (추가) 보충 설명 정리 함수 단위 테스트용
     MAX_MESSAGE_LENGTH, validate_message, describe_error,  # (추가) 입력 검사·오류 안내 단위 테스트용
     pick_order_id, build_context,  # (추가) 주문번호 선택·답변 정보 조립 단위 테스트용
+    next_step_after_intent, next_step_after_lookup,  # (추가) 분기 판단 단위 테스트용
+    build_fixed_notice, DELIVERY_ORDER_ID_NOTICE, DELIVERY_NOT_FOUND_NOTICE,  # (추가) 배송 문의 고정 안내 테스트용
 )
 import openai  # (추가) 오류 종류별 안내 테스트에서 OpenAI 예외 종류를 흉내 내기 위해 사용
 
@@ -150,12 +152,49 @@ def test_pick_order_id():
     assert pick_order_id(None, "구매한 상품을 환불하고 싶습니다.") is None  # 주문번호 없음
 
 
-def test_build_context_skips_order_line_without_lookup():
-    # 배송 문의는 주문 조회를 거치지 않으므로, 주문번호가 있어도 '조회된 주문 없음'을 넣지 않음
-    state = {"intent": "delivery_inquiry", "order_id": "ORD-1007", "order_info": None, "faq_docs": ["[FAQ-02] 배송지연 안내"]}
+def test_build_context_shows_order_for_delivery():
+    # (수정) 배송 문의도 주문을 조회하므로 주문정보 줄(배송 상태)을 넣음
+    state = {"intent": "delivery_inquiry", "order_id": "ORD-1007",
+             "order_info": {"order_id": "ORD-1007", "status": "배송지연"}, "faq_docs": ["[FAQ-02] 배송지연 안내"]}
+    context = build_context(state)
+    assert "주문정보:" in context
+    assert "배송지연" in context
+    assert "[FAQ-02] 배송지연 안내" in context
+
+
+def test_build_context_skips_order_line_without_order_id():
+    # (추가) 주문번호 없는 배송 문의는 조회를 안 했으므로 주문정보 줄 없이 FAQ만
+    state = {"intent": "delivery_inquiry", "order_id": None, "order_info": None, "faq_docs": ["[FAQ-01] 배송 기간"]}
     context = build_context(state)
     assert "주문정보" not in context
-    assert "[FAQ-02] 배송지연 안내" in context
+    assert "[FAQ-01] 배송 기간" in context
+
+
+def test_build_context_skips_order_line_for_escalation():
+    # (추가) 상담원 연결 문의는 주문 조회를 거치지 않으므로, 주문번호가 있어도 '조회된 주문 없음'을 넣지 않음
+    state = {"intent": "human_escalation", "order_id": "ORD-1007", "order_info": None, "faq_docs": []}
+    assert "주문정보" not in build_context(state)
+
+
+def test_next_step_routing():
+    # (추가) 문의 유형별 분기: 환불·배송 → 주문 조회, 상담원 → 승인, 계정 → FAQ
+    assert next_step_after_intent("refund_request") == "lookup_order"
+    assert next_step_after_intent("delivery_inquiry") == "lookup_order"
+    assert next_step_after_intent("human_escalation") == "human_approval"
+    assert next_step_after_intent("account_policy") == "retrieve_faq"
+    # 주문 조회 후: 환불 → 환불 판정, 배송 → FAQ 검색 (승인 단계로 가지 않음)
+    assert next_step_after_lookup("refund_request") == "evaluate_refund_policy"
+    assert next_step_after_lookup("delivery_inquiry") == "retrieve_faq"
+
+
+def test_build_fixed_notice_for_delivery():
+    # (추가) 배송 문의 고정 안내: 주문번호 없음 → 주문번호 요청, 없는 주문 → 확인 요청, 주문 있음 → 없음(LLM이 배송 상태로 답함)
+    assert build_fixed_notice({"intent": "delivery_inquiry", "order_id": None}) == DELIVERY_ORDER_ID_NOTICE
+    assert build_fixed_notice({"intent": "delivery_inquiry", "order_id": "ORD-9999", "order_info": None}) == DELIVERY_NOT_FOUND_NOTICE
+    assert build_fixed_notice({"intent": "delivery_inquiry", "order_id": "ORD-1007",
+                               "order_info": {"order_id": "ORD-1007", "status": "배송지연"}}) == ""
+    # 계정 문의는 주문번호가 없어도 고정 안내 없음
+    assert build_fixed_notice({"intent": "account_policy", "order_id": None}) == ""
 
 
 def test_build_context_shows_order_for_refund():
@@ -181,6 +220,21 @@ def test_delivery(graph):
     _, out = start_cs_graph(graph, "ORD-1007 배송 언제 되나요?")
     assert out["intent"] == "delivery_inquiry"
     assert out["final_response"]
+    # (추가) 배송 문의도 주문 조회 Tool을 호출하고, 승인·환불 판정 단계는 거치지 않음
+    logs = "\n".join(out["trace_logs"])
+    assert "get_order(order_id=ORD-1007)" in logs
+    assert "check_refund_policy" not in logs
+    assert not out.get("approval_decision")
+
+
+def test_delivery_without_order_id(graph):
+    # (추가) 요구 사항의 배송 예시 문의(주문번호 없음): 주문번호 요청 문장으로 시작, 주문 조회·승인 없음
+    _, out = start_cs_graph(graph, "주문한 상품이 아직 도착하지 않았어요.")
+    assert out["intent"] == "delivery_inquiry"
+    assert out["final_response"].startswith(DELIVERY_ORDER_ID_NOTICE)
+    logs = "\n".join(out["trace_logs"])
+    assert "get_order 호출 안 함" in logs
+    assert not out.get("approval_decision")
 
 
 def test_account_faq(graph):

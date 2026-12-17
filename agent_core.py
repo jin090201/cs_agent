@@ -138,12 +138,25 @@ def pick_order_id(llm_order_id: str | None, message: str) -> str | None:
 
 
 # ── (추가) 분기 판단 (조건 분기 함수와 실행 로그가 같은 판단을 쓰도록 한 곳에 둠) ──
+# (추가) 주문 정보를 조회하는 문의 유형 (분기 판단과 답변 정보 조립이 같은 목록을 쓰도록 한 곳에 둠)
+ORDER_LOOKUP_INTENTS = ("refund_request", "delivery_inquiry")
+
+
 def next_step_after_intent(intent: str | None) -> str:
-    """문의 유형별 다음 단계: 상담원 연결 → 담당자 승인, 환불 → 주문 조회, 그 외(배송·계정) → FAQ 검색"""
+    """문의 유형별 다음 단계: 상담원 연결 → 담당자 승인, 환불·배송 → 주문 조회, 그 외(계정) → FAQ 검색"""
     if intent == "human_escalation":
         return "human_approval"
-    if intent == "refund_request":
+    # (수정) 배송 문의도 주문 정보를 조회함 (요구 사항: 배송 문의 → 주문 정보 조회 → 답변 생성)
+    if intent in ORDER_LOOKUP_INTENTS:
         return "lookup_order"
+    return "retrieve_faq"
+
+
+# (추가) 주문 조회 후 다음 단계
+def next_step_after_lookup(intent: str | None) -> str:
+    """주문 조회 후 다음 단계: 환불 → 환불 정책 판정, 그 외(배송) → FAQ 검색 (승인 단계로 가지 않음)"""
+    if intent == "refund_request":
+        return "evaluate_refund_policy"
     return "retrieve_faq"
 
 
@@ -159,9 +172,10 @@ def build_context(state: dict[str, Any]) -> str:
     '승인결과: 해당 없음' 같은 줄이 있으면 LLM이 그 값을 답변에 옮겨 적기 때문입니다.
     """
     context_lines = [f"문의유형: {state.get('intent')}"]
-    # (수정) 주문정보 줄은 실제로 주문을 조회한 환불 문의에만 넣음
-    # 배송·상담원 문의는 주문 조회 단계를 거치지 않으므로, 주문번호가 있어도 '조회된 주문 없음'이라고 잘못 전하지 않게 함
-    if state.get("order_id") and state.get("intent") == "refund_request":
+    # (수정) 주문정보 줄은 실제로 주문을 조회한 환불·배송 문의에만 넣음 (배송 문의는 배송 상태를 답변에 반영)
+    # 상담원·계정 문의는 주문 조회 단계를 거치지 않으므로, 주문번호가 있어도 '조회된 주문 없음'이라고 잘못 전하지 않게 함
+    # 주문번호가 없는 문의는 조회를 하지 않았으므로 줄을 넣지 않음
+    if state.get("order_id") and state.get("intent") in ORDER_LOOKUP_INTENTS:
         context_lines.append(f"주문정보: {state.get('order_info') or '조회된 주문 없음'}")
     if state.get("refund_decision"):  # 환불 문의일 때만 판정 표시
         context_lines.append(f"환불판정: {state['refund_decision']}")
@@ -250,6 +264,10 @@ APPROVAL_NOTICE = {
     ("human_escalation", "REJECTED"): "상담원 연결 요청은 현재 처리가 어렵습니다.",
 }
 
+# (추가) 배송 문의에서 주문 정보를 쓸 수 없을 때 답변 맨 앞에 붙일 고정 안내 (LLM이 배송 상태를 지어내지 않게 함)
+DELIVERY_ORDER_ID_NOTICE = "배송 상태를 확인하려면 주문번호(예: ORD-1007)를 알려 주세요."            # 주문번호 없음
+DELIVERY_NOT_FOUND_NOTICE = "주문 정보를 찾을 수 없습니다. 주문번호를 다시 확인해 주세요."          # 없는 주문
+
 
 def split_sentences(text: str) -> list[str]:
     """문장 끝(. ! ? 와 줄바꿈) 기준으로 나눕니다. 앞뒤 공백·따옴표는 제거합니다."""
@@ -303,9 +321,16 @@ def build_fixed_notice(state: dict[str, Any]) -> str:
     답변 맨 앞에 그대로 붙일 확정 안내 문장을 만듭니다. (LLM 없이 동작하는 순수 함수)
     - 환불 판정이 있으면 judge_refund가 만든 판정 사유 문장을 그대로 사용
     - 승인 단계를 거쳤으면 승인/반려 결과 문장을 덧붙임
-    - 배송·계정 문의처럼 판정·승인이 없으면 빈 문자열 → LLM이 FAQ로 전체 답변 작성
+    - (추가) 배송 문의인데 주문번호가 없거나 없는 주문이면 주문번호 요청·확인 문장을 사용
+    - 판정·승인이 없고 주문 정보가 있는 배송 문의, 계정 문의는 빈 문자열 → LLM이 FAQ로 전체 답변 작성
     """
     parts: list[str] = []
+    # (추가) 배송 문의: 주문 정보를 쓸 수 없으면 코드로 고정한 안내를 앞에 둠 (승인 단계 없음)
+    if state.get("intent") == "delivery_inquiry":
+        if not state.get("order_id"):  # 주문번호 없음 → 주문번호 요청
+            parts.append(DELIVERY_ORDER_ID_NOTICE)
+        elif not state.get("order_info"):  # 주문번호는 있지만 조회 결과 없음 → 주문번호 확인 요청
+            parts.append(DELIVERY_NOT_FOUND_NOTICE)
     if state.get("refund_reason"):  # 환불 판정 사유 (예: '상품준비중 단계라 즉시 취소 및 전액 환불이 가능합니다.')
         parts.append(state["refund_reason"])
     decision = state.get("approval_decision")
@@ -434,6 +459,8 @@ def build_cs_graph():
             logs.append(f"[tool] get_order(order_id={oid}) -> found={bool(info)}")
         else:
             logs.append("[tool] get_order 호출 안 함: 주문번호 없음")
+        # (추가) 주문 조회 뒤 어디로 가는지 로그 (조건 분기 함수와 같은 판단 함수 사용)
+        logs.append(f"[route] intent={state.get('intent')} -> {next_step_after_lookup(state.get('intent'))}")
         return {"order_info": info, "trace_logs": logs}
 
     # 3) 환불 정책 판정 (Tool 호출)
@@ -563,10 +590,14 @@ def build_cs_graph():
         return {"final_response": final, "trace_logs": logs}
 
     # ── 조건 분기 함수 ──
-    # (수정) 판단 규칙은 next_step_after_intent / next_step_after_refund에 두고, 실행 로그도 같은 함수를 씀
+    # (수정) 판단 규칙은 next_step_after_intent / next_step_after_lookup / next_step_after_refund에 두고, 실행 로그도 같은 함수를 씀
     def route_intent(state: CSState) -> str:
-        # 상담원 연결 → human_approval, 환불 → lookup_order, 배송/계정 → retrieve_faq
+        # 상담원 연결 → human_approval, 환불·배송 → lookup_order, 계정 → retrieve_faq
         return next_step_after_intent(state["intent"])
+
+    # (추가) 주문 조회 후 분기: 환불 → evaluate_refund_policy, 배송 → retrieve_faq
+    def route_lookup(state: CSState) -> str:
+        return next_step_after_lookup(state.get("intent"))
 
     def route_refund(state: CSState) -> str:
         # 승인 필요 → human_approval, 아니면 → retrieve_faq
@@ -587,7 +618,11 @@ def build_cs_graph():
         "lookup_order": "lookup_order",
         "retrieve_faq": "retrieve_faq",
     })
-    g.add_edge("lookup_order", "evaluate_refund_policy")
+    # (수정) 고정 연결 → 조건 분기 (배송 문의는 환불 판정 없이 FAQ 검색으로)
+    g.add_conditional_edges("lookup_order", route_lookup, {
+        "evaluate_refund_policy": "evaluate_refund_policy",
+        "retrieve_faq": "retrieve_faq",
+    })
     g.add_conditional_edges("evaluate_refund_policy", route_refund, {
         "human_approval": "human_approval",
         "retrieve_faq": "retrieve_faq",

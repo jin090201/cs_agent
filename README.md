@@ -21,7 +21,7 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 
 | 핵심 학습 요소 | 구현 |
 |---|---|
-| 의도 분류 | `classify_intent`: LLM 구조화 출력으로 배송·환불·계정·상담원 연결 4가지 분류, 결과에 따라 다음 노드로 분기 |
+| 의도 분류 | `classify_intent`: LLM 구조화 출력으로 배송·환불·계정·상담원 연결 4가지 분류, 결과에 따라 다음 노드로 분기(환불·배송 → 주문 조회, 상담원 연결 → 승인 대기, 계정 → FAQ 검색) |
 | 사람 개입 (Human-in-the-Loop) | `human_approval`: `interrupt()`로 그래프를 멈추고, 담당자가 화면에서 승인·반려하면 `Command(resume)`로 재개 |
 
 ## 프로젝트 요구 사항 대응
@@ -40,13 +40,13 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | | AI Agent 프레임워크 | LangGraph `StateGraph` |
 | | Tool 1개 이상 | `@tool` 2개: `get_order`, `check_refund_policy` |
 | | 입력·결과 UI | Streamlit (`app.py`) |
-| | 진행 과정·도구 호출 내역 표시 | 화면의 "실행 로그" (Tool 호출 `[tool] get_order(order_id=ORD-1002) -> found=True`, 분기 판단 `[route] needs_approval=False -> retrieve_faq` 등) |
-| | 정상·예외 테스트 5건 이상 | 35건 ([테스트](#테스트) 참고) |
+| | 진행 과정·도구 호출 내역 표시 | 화면의 "실행 로그" (Tool 호출 `[tool] get_order(order_id=ORD-1002) -> found=True`, 분기 판단 `[route] needs_approval=False -> retrieve_faq`, `[route] intent=delivery_inquiry -> retrieve_faq` 등) |
+| | 정상·예외 테스트 5건 이상 | 40건 ([테스트](#테스트) 참고) |
 | | GitHub 소스·사용 설명서 | 이 저장소와 README |
 | 산출물 | 실행 프로그램 / 소스 / README / 시연 자료 | `app.py` / `agent_core.py` 등 / 이 문서 / [docs/demo.md](docs/demo.md) |
-| 학습 목표 | 조건 분기 / RAG / Human-in-the-Loop | 조건 분기 2곳(문의 유형, 승인 필요 여부) / FAQ 검색 / `interrupt()` 승인 |
+| 학습 목표 | 조건 분기 / RAG / Human-in-the-Loop | 조건 분기 3곳(문의 유형, 주문 조회 후 환불·배송, 승인 필요 여부) / FAQ 검색 / `interrupt()` 승인 |
 
-- Tool은 LLM이 직접 고르는 방식이 아니라, 그래프의 정해진 단계(`lookup_order`, `evaluate_refund_policy`)에서 호출합니다. 환불 판정처럼 결과가 항상 같아야 하는 일을 LLM의 선택에 맡기지 않으려고 이렇게 설계했습니다.
+- Tool은 LLM이 직접 고르는 방식이 아니라, 그래프의 정해진 단계(`lookup_order`, `evaluate_refund_policy`)에서 호출합니다. 환불 판정처럼 결과가 항상 같아야 하는 일을 LLM의 선택에 맡기지 않으려고 이렇게 설계했습니다. 배송 문의도 `lookup_order`에서 주문을 조회해 배송 상태를 답변에 반영합니다.
 
 ## 추가 개선 사항 (필수 요구 사항 외)
 
@@ -58,21 +58,25 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 6. **입력 검사와 오류 안내**: 빈 입력을 막고 문의를 200자로 제한합니다. 예시 문의(20~30자)보다 넉넉하면서 한 번에 한 문의만 받도록 정한 값입니다. OpenAI 오류는 원문 대신 종류별 한국어 안내로 보여 줍니다([입력 검사와 오류 안내](#입력-검사와-오류-안내) 참고).
 7. **안전한 기본값**: 예상 밖의 승인 값은 반려로 처리하고, SQL 인젝션 형태의 입력이 무해한지 테스트로 확인합니다.
 8. **실행 환경 대응**: ChromaDB를 불러올 수 없으면 메모리 벡터 저장소로 자동 전환하고, 실행 로그에 사용 중인 저장소와 검색 분류를 표시합니다.
-9. **테스트 확대**: 요구 기준(5건 이상)보다 많은 35건을 작성했습니다(단위 25 + 통합 10, 2026-12-16 기준).
+9. **테스트 확대**: 요구 기준(5건 이상)보다 많은 40건을 작성했습니다(단위 29 + 통합 11, 2026-12-17 기준).
 10. **문서화**: 아키텍처 다이어그램, 시연 문서, 오류 안내표, 한계, 라이선스·출처를 정리했습니다.
+11. **배송 문의 주문 정보 조회**: 요구 사항 처리 과정(배송 문의 → 주문 정보 조회 → 답변 생성)에 맞춰, 주문번호가 있는 배송 문의는 주문을 조회해 배송 상태를 답변에 반영합니다. 주문번호가 없거나 없는 주문이면 주문번호 요청·확인 문장을 코드로 고정해 답변 맨 앞에 붙입니다. 환불 판정·승인 단계는 거치지 않습니다(2일차).
 
 ## 진행 현황
 
 - 1일차(2026-12-16): 필수 기능 전체 구현, 테스트 35건 통과(단위 25 + 통합 10)
-- 2일차(예정): 배송 문의 주문 정보 조회 추가, 코드 리뷰 보류 항목 보완
+- 2일차(2026-12-17): 배송 문의 주문 정보 조회와 주문번호 요청 추가, 테스트 40건 통과(단위 29 + 통합 11)
+  - 진행 중: 코드 리뷰 보류 항목 보완
 - 일차별 상세 내역, 버전별 변경 이력, 문제 해결 기록: [docs/dev-log.md](docs/dev-log.md)
 
 ## 처리 흐름
 
 ```text
-classify_intent ─┬─ refund_request ─> lookup_order(Tool) ─> evaluate_refund_policy(Tool) ─┬─ 승인 필요 ─> human_approval ─┐
-                 ├─ human_escalation ────────────────────────────────────────────────────> human_approval ──────────────┤
-                 └─ delivery/account ─────────────────────────────────────────────────────┴─ 승인 불필요 ──────────────┴─> retrieve_faq ─> generate_response
+classify_intent ─┬─ refund/delivery ─> lookup_order(Tool) ─┬─ refund ─> evaluate_refund_policy(Tool) ─┬─ 승인 필요 ─> human_approval ─┐
+                 │                                         │                                          └─ 승인 불필요 ─────────────────┤
+                 │                                         └─ delivery ───────────────────────────────────────────────────────────────┤
+                 ├─ human_escalation ────────────────────────────────────────────────────────────────────> human_approval ────────────┤
+                 └─ account ──────────────────────────────────────────────────────────────────────────────────────────────────────────┴─> retrieve_faq ─> generate_response
 ```
 
 ### 아키텍처 다이어그램
@@ -80,10 +84,11 @@ classify_intent ─┬─ refund_request ─> lookup_order(Tool) ─> evaluate_r
 ```mermaid
 flowchart LR
     S([START]) --> C["classify_intent<br/>의도 분류 + 주문번호 추출"]
-    C -->|refund_request| L["lookup_order<br/>Tool: get_order"]
+    C -->|refund_request / delivery_inquiry| L["lookup_order<br/>Tool: get_order"]
     C -->|human_escalation| H
-    C -->|delivery_inquiry / account_policy| R
-    L --> E["evaluate_refund_policy<br/>Tool: check_refund_policy"]
+    C -->|account_policy| R
+    L -->|delivery_inquiry| R
+    L -->|refund_request| E["evaluate_refund_policy<br/>Tool: check_refund_policy"]
     E -->|NEED_APPROVAL / NOT_FOUND| H["human_approval<br/>interrupt() 승인 대기"]
     E -->|그 외 판정| R["retrieve_faq<br/>문의 유형별 FAQ 검색"]
     H -->|"Command(resume=APPROVED / REJECTED)"| R
@@ -100,13 +105,14 @@ flowchart LR
 
 | 유형 (intent) | 예시 문의 | 처리 경로 | 승인 | 관련 FAQ |
 |---|---|---|---|---|
-| `delivery_inquiry` 배송 | 주문한 상품이 아직 도착하지 않았어요. | FAQ 검색 → 답변 | 불필요 | 5개 (FAQ-01~05) |
+| `delivery_inquiry` 배송 | 주문한 상품이 아직 도착하지 않았어요. | 주문 조회 → FAQ 검색 → 답변 (주문번호 없으면 주문번호 요청) | 불필요 | 5개 (FAQ-01~05) |
 | `refund_request` 환불·반품·취소 | ORD-1003 환불 가능할까요? | 주문 조회 → 환불 판정 → (필요 시 승인) → FAQ 검색 → 답변 | 판정에 따라 | 7개 (FAQ-06~12) |
 | `account_policy` 계정·탈퇴·개인정보 | 회원 탈퇴는 어떻게 하나요? | FAQ 검색 → 답변 | 불필요 | 7개 (FAQ-13~19) |
 | `human_escalation` 상담원 연결·민원 | 상담원과 직접 이야기하고 싶어요. | 승인 대기 → FAQ 검색 → 답변 | **항상 필요** | 1개 (FAQ-20) |
 
 - 의도 분류는 LLM(gpt-4o-mini)이 하고, 주문번호(`ORD-XXXX`)는 LLM이 놓치거나 형식이 틀리면 정규식으로 한 번 더 찾습니다.
-- 분기 판단은 실행 로그에 `[route]` 줄로 남습니다(예: `[route] intent=refund_request -> lookup_order`).
+- 분기 판단은 실행 로그에 `[route]` 줄로 남습니다(예: `[route] intent=refund_request -> lookup_order`, 주문 조회 후 `[route] intent=delivery_inquiry -> retrieve_faq`).
+- 배송 문의는 주문번호가 있으면 주문을 조회해 배송 상태(예: ORD-1007 배송지연)를 답변에 반영합니다. 주문번호가 없으면 "배송 상태를 확인하려면 주문번호(예: ORD-1007)를 알려 주세요."를, 없는 주문이면 "주문 정보를 찾을 수 없습니다. 주문번호를 다시 확인해 주세요."를 답변 맨 앞에 붙이고 FAQ 보충 설명을 덧붙입니다.
 - 배송·계정·상담원 연결의 예시는 요구 사항의 예시 문의입니다. 요구 사항의 환불 예시 문의 "구매한 상품을 환불하고 싶습니다."처럼 주문번호가 없으면 주문번호를 요청합니다([환불 판정 규칙](#환불-판정-규칙)의 `NEED_ORDER_ID`).
 
 ## 환불 판정 규칙
@@ -160,8 +166,8 @@ LLM에게 판정·승인 결과를 문장으로 쓰게 했더니, 승인이 필�
 
 | 단계 | 담당 | 내용 |
 |---|---|---|
-| 확정 안내 | 코드 (`build_fixed_notice`) | `judge_refund`의 판정 사유 문장 + 승인·반려 결과 문장을 답변 맨 앞에 그대로 붙임 |
-| 보충 설명 | LLM (gpt-4o-mini) | 검색된 FAQ를 근거로 1~2문장 보충. 배송·계정 문의처럼 판정이 없으면 LLM이 전체 답변 작성 |
+| 확정 안내 | 코드 (`build_fixed_notice`) | `judge_refund`의 판정 사유 문장 + 승인·반려 결과 문장을 답변 맨 앞에 그대로 붙임. 배송 문의에서 주문번호가 없거나 없는 주문이면 주문번호 요청·확인 문장 |
+| 보충 설명 | LLM (gpt-4o-mini) | 검색된 FAQ를 근거로 1~2문장 보충. 주문 정보가 있는 배송 문의와 계정 문의처럼 확정 안내가 없으면 LLM이 전체 답변 작성 |
 | 보충 정리 | 코드 (`clean_supplement`) | 확정 안내와 겹치는 문장, "없음", 승인 전의 "처리하겠습니다"·"연결해 드리겠습니다"·"확인해보겠습니다"류 약속 문장, 승인·반려 후 결과를 다른 말로 되풀이하는 문장, 반복 문장 제거. 약속 문장 제거는 확정 안내가 없는 배송·계정 답변에도 적용(모든 문장이 걸러지면 원문 사용) |
 | FAQ 검색 | 코드 (`search_faq`) | 문의 유형(intent)과 같은 분류의 FAQ 안에서만 상위 3건 검색, 결과가 없으면 전체 검색 |
 
@@ -209,7 +215,7 @@ python -m streamlit run app.py
 ### LangGraph 버전 고정 이유
 
 `langgraph-sdk` 0.4.16부터 새로 쓰는 JSON 확장 모듈을 일부 Windows 환경에서 불러오지 못해, 기존 JSON 모듈을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
-- 확인 환경(2026-12-16): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 35건 통과(통합 10건 포함, backend=memory)
+- 확인 환경(2026-12-17): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 40건 통과(통합 11건 포함)
 
 ## 샘플 문의 (시연 순서)
 
@@ -225,25 +231,28 @@ python -m streamlit run app.py
 | `ORD-9999 환불해 주세요.` | NOT_FOUND | **필요** | 없는 주문 → 승인 대기 |
 | `구매한 상품을 환불하고 싶습니다.` | NEED_ORDER_ID | 불필요 | 주문번호가 없어 주문번호(예: ORD-1002)를 요청 |
 | `상담원 연결해 주세요.` | (human_escalation) | **필요** | 승인 시 상담원 연결 접수 + 운영시간(FAQ-20) 안내 |
-| `배송은 보통 며칠 걸리나요?` | (delivery_inquiry) | 불필요 | FAQ-01 근거로 출고 1~3영업일 안내 |
+| `ORD-1007 배송 언제 되나요?` | (delivery_inquiry) | 불필요 | 주문 조회 → 배송지연 상태와 FAQ 근거 안내 |
+| `주문한 상품이 아직 도착하지 않았어요.` | (delivery_inquiry) | 불필요 | 주문번호 요청 + FAQ 근거 배송 기간 안내 |
+| `배송은 보통 며칠 걸리나요?` | (delivery_inquiry) | 불필요 | 주문번호 요청 + FAQ-01 근거로 출고 1~3영업일 안내 |
 | `회원 탈퇴하면 적립금은 어떻게 되나요?` | (account_policy) | 불필요 | FAQ-14 근거로 적립금 소멸 안내 |
 
 판정 코드와 승인 여부는 코드로 정해지므로 항상 같고, 보충 설명 문장은 LLM 답변이라 실행할 때마다 조금씩 달라질 수 있습니다.
 
 ## 테스트
 
-`tests/test_cs_agent.py` 총 35건 (2026-12-16 Windows 11 PC에서 35건 통과, 33.90s)
+`tests/test_cs_agent.py` 총 40건 (2026-12-17 Windows 11 PC에서 40건 통과, 32.87s)
 
 | 구분 | 건수 | 내용 | API 키 |
 |---|---|---|---|
-| 단위 | 25 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9건(판정 코드 5종: ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6건(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4건(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단), 주문번호 선택 1건(대문자 변환·형식 검사·숫자 5자리 거부), 답변 정보 조립 2건(조회하지 않은 주문의 주문정보 줄 제외, 환불 문의의 주문정보·판정 표시) | 불필요 |
-| 통합 | 10 | 배송 문의, 계정 문의, 환불 가능(승인 없이 완료, Tool·분기 로그 기록), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED), 환불 예외 승인(APPROVED), 없는 주문(NOT_FOUND 승인 대기), 예상 밖 재개 값(반려 처리) | 필요 |
+| 단위 | 29 | 데이터 개수(주문 10·FAQ 20), 환불 판정 규칙 9건(판정 코드 5종: ELIGIBLE·NEED_APPROVAL·CANCEL_NOW·RETURN_AFTER_DELIVERY·ALREADY_CANCELED), 없는 주문(NOT_FOUND), SQL 인젝션 입력 방어, 보충 설명 정리 6건(결과 되풀이·연결 약속 제거, 반려·상담원 연결 후 FAQ 문장 유지, "없음" 제거, 확정 안내 없는 답변의 약속 문장 제거), 입력 검사·오류 안내 4건(빈 입력·200자 제한, 오류 종류별 안내, 오류 원문 숨김, 빈 입력 시 그래프 실행 전 차단), 주문번호 선택 1건(대문자 변환·형식 검사·숫자 5자리 거부), 답변 정보 조립 4건(배송 문의의 주문정보 표시, 주문번호 없는 배송 문의와 상담원 연결 문의의 주문정보 줄 제외, 환불 문의의 주문정보·판정 표시), 분기 판단 1건(문의 유형별·주문 조회 후 다음 단계), 배송 문의 확정 안내 1건(주문번호 없음·없는 주문·주문 있음·계정 문의) | 불필요 |
+| 통합 | 11 | 배송 문의(주문 조회, 승인 없음), 주문번호 없는 배송 문의(주문번호 요청), 계정 문의, 환불 가능(승인 없이 완료, Tool·분기 로그 기록), 이미 취소(승인 없음), 주문번호 없는 환불(주문번호 요청), 상담원 연결 승인(APPROVED), 환불 예외 반려(REJECTED), 환불 예외 승인(APPROVED), 없는 주문(NOT_FOUND 승인 대기), 예상 밖 재개 값(반려 처리) | 필요 |
 
-### 통합 테스트 시나리오 10건
+### 통합 테스트 시나리오 11건
 
 | 테스트 | 입력 | 확인하는 것 |
 |---|---|---|
-| `test_delivery` | `ORD-1007 배송 언제 되나요?` | 주문번호가 있어도 배송 문의(`delivery_inquiry`)로 분류, 답변 생성 |
+| `test_delivery` | `ORD-1007 배송 언제 되나요?` | 배송 문의(`delivery_inquiry`)로 분류, `get_order` 주문 조회, 환불 판정·승인 단계 없이 답변 생성 |
+| `test_delivery_without_order_id` | `주문한 상품이 아직 도착하지 않았어요.` | 답변이 주문번호 요청 문장으로 시작, 주문 조회·승인 단계 없음 |
 | `test_account_faq` | `회원 탈퇴는 어떻게 하나요?` | 계정 문의(`account_policy`)로 분류, 답변 생성 |
 | `test_refund_eligible_no_interrupt` | `ORD-1002 환불하고 싶어요.` | 판정 `ELIGIBLE`, 승인 대기 없이 답변까지 완료, 실행 로그에 Tool 호출 결과와 분기 판단 기록 |
 | `test_already_canceled_no_interrupt` | `ORD-1010 환불해 주세요.` | 판정 `ALREADY_CANCELED`, 승인 대기 없음 |
