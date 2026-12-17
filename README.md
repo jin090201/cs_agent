@@ -299,6 +299,10 @@ python -m streamlit run app.py
 
 ![반려 후 답변](docs/images/04_rejected.png)
 
+**없는 주문 승인(ORD-9999)**: 확정 안내 두 문장만 답변하고 LLM 보충 설명은 생략, `[generate_response] 확정 안내만 (보충 생략: 없는 주문 승인)` 로그
+
+![없는 주문 승인](docs/images/05_not_found_approved.png)
+
 ## 입력 검사와 오류 안내
 
 - **입력 검사** (`validate_message`): 빈 입력·공백만 있는 입력은 막고, 문의는 **200자 이내**로 제한합니다(`MAX_MESSAGE_LENGTH`). 화면 입력창도 200자까지만 입력됩니다. `start_cs_graph`를 직접 호출해도 그래프 실행 전에 같은 검사를 합니다.
