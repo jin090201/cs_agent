@@ -15,7 +15,7 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | 벡터 DB | ChromaDB (불러올 수 없으면 `InMemoryVectorStore`로 자동 전환) | FAQ 임베딩 저장·검색 |
 | LLM | OpenAI `gpt-4o-mini` | 의도 분류(구조화 출력), 보충 설명 작성 |
 | 관계형 DB | SQLite (`cs_orders.db`) | 가상 주문 10건 조회 |
-| UI | Streamlit 1.68.0 | 문의 입력, 실행 로그, 승인·반려 버튼 |
+| UI | Streamlit 1.68.0 | 예시 문의 버튼, 문의 입력, 실행 로그, 승인·반려 버튼 |
 | 테스트 | pytest 9.2.0 | 단위 25건 + 통합 10건 |
 | 언어 | Python 3.12.10 (3.10 이상) | |
 
@@ -74,6 +74,7 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 - 1일차(2026-12-16): 필수 기능 전체 구현, 테스트 35건 통과(단위 25 + 통합 10)
 - 2일차(2026-12-17): 배송 문의 주문 정보 조회와 주문번호 요청 추가, 테스트 40건 통과(단위 29 + 통합 11)
   - 코드 리뷰 보류 항목 보완, 테스트 46건 통과(단위 34 + 통합 12, 33.32s)
+- 3일차(2026-12-18): 화면 가독성 개선과 예시 문의 버튼 추가, 시연 리허설(docs/demo.md 1~8) 확인, 실행 화면 캡처 01~05 교체, 테스트 46건 통과(31.78s)
 - 일차별 상세 내역, 버전별 변경 이력, 문제 해결 기록: [docs/dev-log.md](docs/dev-log.md)
 
 ## 처리 흐름
@@ -223,7 +224,7 @@ python -m streamlit run app.py
 ### LangGraph 버전 고정 이유
 
 `langgraph-sdk` 0.4.16부터 새로 쓰는 JSON 확장 모듈을 일부 Windows 환경에서 불러오지 못해, 기존 JSON 모듈을 쓰는 `langgraph==1.3.1`, `langgraph-sdk==0.4.15`로 고정했습니다(langgraph 1.3.2부터는 sdk 0.4.16 이상을 요구함).
-- 확인 환경(2026-12-17): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 46건 통과(통합 12건 포함)
+- 확인 환경(2026-12-18): Windows 11, Python 3.12.10, langgraph 1.3.1, langgraph-sdk 0.4.15, langchain 1.5.3, langchain-openai 1.8.10, streamlit 1.68.0, pytest 9.2.0 → `python -m pytest -v` 46건 통과(통합 12건 포함)
 
 ## 샘플 문의 (시연 순서)
 
@@ -248,7 +249,7 @@ python -m streamlit run app.py
 
 ## 테스트
 
-`tests/test_cs_agent.py` 총 46건 (2026-12-17 Windows 11 PC에서 46건 통과, 33.32s)
+`tests/test_cs_agent.py` 총 46건 (2026-12-18 Windows 11 PC에서 46건 통과, 31.78s)
 
 | 구분 | 건수 | 내용 | API 키 |
 |---|---|---|---|
@@ -287,11 +288,11 @@ python -m streamlit run app.py
 
 ![환불 가능 답변](docs/images/01_eligible.png)
 
-**승인 대기(ORD-1003)**: 담당자 승인 대기 정보와 승인·반려 버튼
+**승인 대기(ORD-1003)**: 승인 요청 사유, 접힌 상세 정보, 승인·반려 버튼
 
 ![승인 대기](docs/images/02_approval_wait.png)
 
-**승인 후 답변**: 확정 안내 + 보충 설명, `[human_approval] decision=APPROVED` 로그
+**승인 후 답변**: 확정 안내(보충 설명은 실행마다 붙거나 생략될 수 있음), `[human_approval] decision=APPROVED` 로그
 
 ![승인 후 답변](docs/images/03_approved.png)
 
