@@ -16,7 +16,7 @@ LangGraph 조건 분기, ChromaDB FAQ RAG(20개), SQLite 가상 주문(10건), `
 | LLM | OpenAI `gpt-4o-mini` | 의도 분류(구조화 출력), 보충 설명 작성 |
 | 관계형 DB | SQLite (`cs_orders.db`) | 가상 주문 10건 조회 |
 | UI | Streamlit 1.68.0 | 예시 문의 버튼, 문의 입력, 실행 로그, 승인·반려 버튼 |
-| 테스트 | pytest 9.2.0 | 단위 25건 + 통합 10건 |
+| 테스트 | pytest 9.2.0 | 단위 34건 + 통합 12건 |
 | 언어 | Python 3.12.10 (3.10 이상) | |
 
 | 핵심 학습 요소 | 구현 |
